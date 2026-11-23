@@ -95,19 +95,46 @@ powershell -ExecutionPolicy Bypass -File $env:TEMP\dotnet-install.ps1 -Channel 1
 | SOCKS5 动态转发 | ✅ 监听 + 握手成功（方法 5,0）；`CONNECT 127.0.0.1:22` 被演示服务器拒绝（rep=1） | 协议实现没问题，**是否有权限取决于服务器** |
 | 本地端口转发 | ✅ 监听成功；连接后 banner 为空（演示服务器拒开 direct-tcpip） | 同上 |
 
+### 4.1 用真实配置/真实服务器做的端到端验证（2026-11-23）
+
+从旧版应用导入了真实配置（1 台服务器 + 3 条隧道 + 1 个网页标签），用导入后的
+服务器与密码直连验证（不打印任何凭据）：
+
+| 项 | 结果 |
+|---|---|
+| 连接耗时 | **298ms**（同一内网段） |
+| 主机指纹 | 与旧版记录的 `SHA256:Pzc/vYGz…` **完全一致**（TOFU 迁移正确） |
+| 执行命令 | `echo SSHIVE_OK; uname -a` → Ubuntu 22.04 / `super-Rack-Server` |
+| SFTP | 登录并列出 `/home/chenweining-26` 下目录与文件 |
+| Shell + PTY | 拿到提示符；`ChangeWindowSize(100,30)` 后 `stty size` 返回 **`30 100`**（尺寸同步端到端成立） |
+| 本地隧道 | 目标端口被**正在运行的旧版应用**占用（同一本地端口），本轮未验证；切换后复测 |
+
 > 结论：库能力齐全，剩下的都是"服务器策略/真实网络"层面的验证，放到 P1 与用户真实服务器一起做。
 
 ---
 
-## 5. 需要用户参与才能完成的 G0.5 项
+## 5. 迁移实测与剩余项
 
-1. SSH 到**你自己的服务器**，验证：真实 PTY 的 TUI、字符宽度、`stty size`、Ctrl 快捷键；
-2. 用你现有的隧道目标（如 dsh-web / WebUI）验证端口转发与 SOCKS5；
-3. SFTP 到你的服务器：中文文件名、权限、下载；
-4. 中文输入法两条路径各一次：终端内直接输入、从输入框点进终端再输入；
-5. 原生 `TermControl`（方案 B）时间盒评估——**暂缓**：A 已满足需求，等 P3 完成后若仍不满意再评估。
+### 5.1 旧版配置迁移（已完成并用真实数据验证）
 
----
+旧版实际格式与最初调研的假设不同，已按源码与真实文件修正：
+
+- 文件：`%APPDATA%\com.chenwnx\SSHive\flutter_secure_storage.dat`（单文件，约 1.6KB）；
+- 格式：**DPAPI(CurrentUser，无附加熵)** 包裹的 UTF-8 JSON（`key → value` 字符串映射），
+  来自 `flutter_secure_storage_windows` 4.2.2 的 `DpapiJsonFileMapStorage`；
+- 服务器 JSON 里带着 `password/privateKey/passphrase`，导入后立即拆到 `secrets.dat`，
+  `settings.json` 中不出现任何凭据；
+- 旧文件**只读不改**，导入幂等（按 id 去重）。
+
+真实数据导入结果：**1 台服务器、3 条隧道（15096→4096、25808→25808、3080→dsh-web）、
+1 个网页标签、4 项偏好**；`secrets.dat` 310 字节（DPAPI）。
+
+### 5.2 仍需验证（不阻塞 P1）
+
+1. **隧道/SOCKS5 到内网目标**：本轮因旧版应用正占用同一本地端口（15096/25808/3080）未能绑定；
+   关闭旧版或改用其他本地端口后复测；
+2. **TUI**（vim/htop/tmux）在真实 PTY 下的渲染与鼠标模式；
+3. 原生 `TermControl`（方案 B）时间盒评估——A 已满足需求，暂缓。
 
 ## 6. 包体积与依赖
 

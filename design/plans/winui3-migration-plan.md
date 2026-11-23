@@ -129,23 +129,25 @@ D:\FlutterProjects\SSHive\
 
 ## 5. 数据迁移（一次性，可重复执行，失败不阻断）
 
-**旧版落盘位置（已核对源码）**
+**旧版落盘位置（已核对源码与真实数据）**
 
-- 配置文件：`%APPDATA%\com.chenwnx\SSHive\sshive_VGhpcyBpcyB0aGUgcHJlZml4IGZv_<key>.secure`
-  （`<key>` ∈ `sshagent_servers` / `sshagent_tunnels` / `sshagent_keepalive` / `sshagent_web_sessions` …）
-- 文件格式：`nonce(12B) | tag(16B) | ciphertext`，算法 **AES-128-GCM**（`KEY_SIZE=16`），
-  明文尾部含 `\0`
-- 密钥：Windows 凭据管理器，`CRED_TYPE_GENERIC`，TargetName =
-  `key_sshive_VGhpcyBpcyB0aGUgcHJlZml4IGZv_`，`CredentialBlob` 16 字节
-- 旧版还兼容"直接存在凭据管理器"的旧格式（TargetName 即 `<prefix><key>`），迁移时按"文件优先、凭据兜底"
+- 文件：`%APPDATA%\com.chenwnx\SSHive\flutter_secure_storage.dat`（1.6KB 左右，单文件）
+- 格式：**DPAPI(CurrentUser，无附加熵)** 包裹的 UTF-8 JSON，内容为 `key → value` 字符串映射
+  （来源：`flutter_secure_storage_windows` 4.2.2 的 `DpapiJsonFileMapStorage`）
+- 键：`sshagent_servers` / `sshagent_tunnels` / `sshagent_web_sessions` /
+  `sshagent_viewer_font` / `sshagent_viewer_scroll_factor` / `sshagent_web_scroll_multiplier` /
+  `sshagent_terminal_scroll_multiplier` / `sshagent_download_dir` 等
+- 注意：**服务器的 password / privateKey / passphrase 就序列化在 `sshagent_servers` 的 JSON 里**，
+  导入后必须立即拆到 `secrets.dat`，不能留在 `settings.json`
 
-**迁移流程（`LegacyFlutterStore.ImportIfNeeded()`，启动时在后台执行）**
+**迁移流程（`LegacyFlutterStore.ImportAsync`，首次启动、仅当 settings.json 不存在时执行）**
 
-1. 若 `%LOCALAPPDATA%\SSHive\settings.json` 已存在 → 跳过；
-2. `CredReadW` 取密钥；拿不到 → 记 `WARN` 并结束（不阻断启动）；
-3. 对每个已知 key：读文件 → GCM 解密 → 解析 JSON → 写入新格式；
-4. 全部成功后，把旧文件改名为 `*.migrated`（保留不删，便于人工回退）；
-5. 写迁移报告到日志（成功条目数/失败原因）。
+1. 读取并 `ProtectedData.Unprotect(..., null, CurrentUser)`；
+2. 解析服务器/隧道/网页标签/偏好；
+3. 敏感字段写入 `SecretStore`（DPAPI，附加熵 `SSHive.Secrets.v1`）；
+4. 写 `settings.json` 与 `secrets.dat`（原子写）；
+5. 旧文件**只读不改**（用户可能回退旧版）；解密失败只记 WARN，不阻断启动；
+6. 幂等：按 id 去重，重复导入不产生重复条目。
 
 **WebView2 登录态**：新应用启动时按优先级选择 `UserDataFolder`：
 

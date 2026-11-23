@@ -28,8 +28,30 @@ public sealed class AppHost
             return;
         }
 
+        // 首次运行（还没有 settings.json）时，先尝试从旧版 Flutter 应用导入配置。
+        var isFreshInstall = !File.Exists(AppPaths.SettingsFile);
+
         Settings = await ConfigStore.LoadAsync(ct).ConfigureAwait(false);
         await SecretStore.LoadAsync(ct).ConfigureAwait(false);
+
+        if (isFreshInstall)
+        {
+            try
+            {
+                var result = await new LegacyFlutterStore().ImportAsync(Settings, SecretStore, ct)
+                    .ConfigureAwait(false);
+                if (result.Imported)
+                {
+                    await ConfigStore.SaveAsync(Settings, ct).ConfigureAwait(false);
+                    await SecretStore.SaveAsync(ct).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                // 迁移失败不阻断启动：日志里给出原因，用户仍可手动添加服务器
+                LogBus.Instance.Warn("Migrate", $"旧版配置导入失败：{ex.Message}");
+            }
+        }
 
         foreach (var server in Settings.Servers)
         {

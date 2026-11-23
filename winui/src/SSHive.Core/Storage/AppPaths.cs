@@ -32,6 +32,14 @@ public static class AppPaths
     /// <summary>旧版（Flutter）配置目录：<c>%APPDATA%\com.chenwnx\SSHive</c>。</summary>
     public static string LegacyConfigDirectory => Path.Combine(RoamingRoot, LegacyCompanyFolder, ProductFolder);
 
+    /// <summary>
+    /// 旧版（Flutter）flutter_secure_storage 的落盘文件：
+    /// <c>%APPDATA%\com.chenwnx\SSHivelutter_secure_storage.dat</c>
+    /// （DPAPI 加密的 JSON：key → value 字符串映射）。
+    /// </summary>
+    public static string LegacySecureStoreFile =>
+        Path.Combine(LegacyConfigDirectory, "flutter_secure_storage.dat");
+
     /// <summary>新版 WebView2 用户数据目录（旧版目录不存在时使用）。</summary>
     public static string DefaultWebViewDataFolder => Path.Combine(LocalRoot, "EBWebView");
 

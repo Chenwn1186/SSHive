@@ -20,7 +20,7 @@
 | 内嵌网页 | **WebView2（`Microsoft.UI.Xaml.Controls.WebView2`）** | 与现网 WebView2 行为一致；可直接设置 `--disable-features=HttpsUpgrades`、共享 UserDataFolder 保留登录态 | TextBox→WebView2 点击后中文输入法失效（有官方 issue，绕法已知） |
 | 代码/文本预览 | **原生虚拟化只读 CodeViewer + TextMateSharp 语法高亮** | 避免"每个预览都开一个 Chromium"；大文件可控 | 需自研渲染（约 2~4 人日），超长行/超宽字符要单独处理 |
 | Markdown 预览 | **复用 `assets/md_viewer`（markdown-it + KaTeX）走 WebView2**（默认）；原生 `Anan.Controls.MarkdownTextBlock` 作为候补 | 公式/表格/脚注与现网 100% 一致，零重写；原生控件 2026-11-20 才发布，过新 | 预览页多一个 WebView 实例（可复用单实例） |
-| 配置与凭据 | **JSON（`%LOCALAPPDATA%\SSHive\`）+ DPAPI(CurrentUser) 加密的 `secrets.dat`** | DPAPI 无额外依赖、无需管理员权限；与旧版 AES-GCM 文件一一对应，便于一次性迁移 | DPAPI 绑定用户账户：换用户/重装系统后密文不可解（与旧版 Credential Manager 同级） |
+| 配置与凭据 | **JSON（`%LOCALAPPDATA%\SSHive\`）+ DPAPI(CurrentUser) 加密的 `secrets.dat`** | DPAPI 无额外依赖、无需管理员权限；旧版同样是 DPAPI 单文件，迁移只差一层 JSON 结构 | DPAPI 绑定用户账户：换用户/重装系统后密文不可解（与旧版同级） |
 | 更新 | **沿用 GitHub Releases + robocopy 助手脚本** | 逻辑已在 `update_service.dart` 验证过；WinUI 版继续用 `sshive.exe`/同名 zip，旧版可原地升级 | 更新失败无回滚（现有版本同样没有） |
 | 版本号 | **从 2.0.0 起与 Android 同步** | 避免 `/releases/latest` 的 tag 对两端产生歧义 | 需要一次 Android 端版本跳号 |
 
@@ -159,7 +159,7 @@ Avalonia/MAUI 会把跨平台抽象再带回来（而我们 Android 已用 Flutt
 |---|---|---|
 | 服务器/隧道/设置 | `%LOCALAPPDATA%\SSHive\settings.json` | 明文（与现网"整包加密"不同，敏感字段已拆出） |
 | 密码/私钥/口令 | `%LOCALAPPDATA%\SSHive\secrets.dat` | **DPAPI(CurrentUser)** 包裹的 JSON：`{serverId: {password, privateKey, passphrase}}` |
-| 旧版数据 | `%APPDATA%\com.chenwnx\SSHive\sshive_VGhpcyBpcyB0aGUgcHJlZml4IGZv_*.secure` | **AES-128-GCM**（16 字节密钥、12 字节 nonce、16 字节 tag），密钥在 Windows 凭据管理器 `key_sshive_VGhpcyBpcyB0aGUgcHJlZml4IGZv_` |
+| 旧版数据 | `%APPDATA%\com.chenwnx\SSHive\flutter_secure_storage.dat` | **DPAPI(CurrentUser，无附加熵)** 加密的 JSON（key → value 字符串映射）；新版 `flutter_secure_storage_windows` 4.x 的 `DpapiJsonFileMapStorage` 格式 |
 
 **旧数据迁移**（一次性、可重复执行、失败不阻断启动）：
 读取旧 `.secure` 文件 → `CredReadW` 取 AES 密钥 → GCM 解密（nonce 12B + tag 16B + ciphertext，尾部含 `\0`）
