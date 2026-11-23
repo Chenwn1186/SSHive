@@ -1,4 +1,5 @@
 using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
 namespace SSHive.App.Controls;
@@ -11,5 +12,9 @@ public sealed class ResizeGrip : ContentControl
     public ResizeGrip()
     {
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
+        IsTabStop = false;
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Stretch;
+        UseSystemFocusVisuals = false;
     }
 }

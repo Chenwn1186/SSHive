@@ -183,13 +183,20 @@
                     x:Name="Splitter"
                     Width="7"
                     HorizontalAlignment="Center"
-                    Background="Transparent"
                     AutomationProperties.AutomationId="FileSplitter"
+                    AutomationProperties.Name="调整资源管理器宽度"
                     PointerCaptureLost="OnSplitterReleased"
                     PointerMoved="OnSplitterMoved"
                     PointerPressed="OnSplitterPressed"
                     PointerReleased="OnSplitterReleased"
-                    ToolTipService.ToolTip="拖动调整资源管理器宽度" />
+                    ToolTipService.ToolTip="拖动调整资源管理器宽度">
+                    <controls:ResizeGrip.Template>
+                        <ControlTemplate TargetType="controls:ResizeGrip">
+                            <!-- 必须真正绘制一层透明背景，否则控件不参与命中测试（热区就"消失"了） -->
+                            <Border Background="Transparent" />
+                        </ControlTemplate>
+                    </controls:ResizeGrip.Template>
+                </controls:ResizeGrip>
             </Grid>
 
             <!-- 右：标签 + 面包屑 + 预览 -->

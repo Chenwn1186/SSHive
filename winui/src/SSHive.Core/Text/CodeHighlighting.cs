@@ -10,6 +10,8 @@ public sealed record CodeSpan(string Text, string? Foreground, bool Bold, bool I
 /// <summary>高亮后的一行。</summary>
 public sealed class HighlightedLine
 {
+    public int Number { get; set; }
+
     public List<CodeSpan> Spans { get; } = new();
 }
 
@@ -146,13 +148,18 @@ public static class CodeHighlighting
                             color = colors[rule.foreground];
                         }
 
-                        bold = (rule.fontStyle & FontStyle.Bold) != 0;
-                        italic = (rule.fontStyle & FontStyle.Italic) != 0;
+                        // FontStyle.NotSet = -1：按位与会得到 true，导致整篇文字被误判成粗斜体
+                        if (rule.fontStyle != FontStyle.NotSet)
+                        {
+                            bold = (rule.fontStyle & FontStyle.Bold) != 0;
+                            italic = (rule.fontStyle & FontStyle.Italic) != 0;
+                        }
                     }
 
                     model.Spans.Add(new CodeSpan(line[start..end], color, bold, italic));
                 }
 
+                model.Number = lines.Count + 1;
                 lines.Add(model);
             }
 

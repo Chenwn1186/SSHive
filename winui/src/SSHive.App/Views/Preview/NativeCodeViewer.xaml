@@ -2,40 +2,66 @@
     x:Class="SSHive.App.Views.Preview.NativeCodeViewer"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:SSHive.App.Controls"
+    xmlns:text="using:SSHive.Core.Text"
     UseLayoutRounding="True">
-    <ScrollViewer
-        x:Name="Scroll"
-        Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
-        HorizontalScrollBarVisibility="Auto"
-        HorizontalScrollMode="Enabled"
-        VerticalScrollBarVisibility="Auto"
-        VerticalScrollMode="Enabled">
-        <Grid Padding="0,8,16,16">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
+    <Grid>
+        <!-- 不换行：行号列 + 整块 RichTextBlock（横向滚动） -->
+        <ScrollViewer
+            x:Name="Scroll"
+            Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+            HorizontalScrollBarVisibility="Auto"
+            HorizontalScrollMode="Enabled"
+            VerticalScrollBarVisibility="Auto"
+            VerticalScrollMode="Enabled">
+            <Grid Padding="0,8,16,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
 
-            <TextBlock
-                x:Name="Gutter"
-                Padding="14,0,10,0"
-                FontFamily="Cascadia Mono, Consolas"
-                FontSize="13"
-                Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                IsTextSelectionEnabled="False"
-                LineHeight="20"
-                TextAlignment="Right"
-                VerticalAlignment="Top" />
+                <TextBlock
+                    x:Name="Gutter"
+                    Padding="14,0,10,0"
+                    FontFamily="Cascadia Mono, Consolas"
+                    FontSize="13"
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                    IsTextSelectionEnabled="False"
+                    LineHeight="20"
+                    TextAlignment="Right"
+                    VerticalAlignment="Top" />
 
-            <RichTextBlock
-                x:Name="CodeHost"
-                Grid.Column="1"
-                FontFamily="Cascadia Mono, Consolas"
-                FontSize="13"
-                IsTextSelectionEnabled="True"
-                LineHeight="20"
-                TextWrapping="NoWrap"
-                VerticalAlignment="Top" />
-        </Grid>
-    </ScrollViewer>
+                <RichTextBlock
+                    x:Name="CodeHost"
+                    Grid.Column="1"
+                    FontFamily="Cascadia Mono, Consolas"
+                    FontSize="13"
+                    IsTextSelectionEnabled="True"
+                    LineHeight="20"
+                    TextWrapping="NoWrap"
+                    VerticalAlignment="Top" />
+            </Grid>
+        </ScrollViewer>
+
+        <!-- 自动换行：逐行渲染（行号跟着逻辑行走，换行不会错位） -->
+        <ListView
+            x:Name="WrapLines"
+            AutomationProperties.AutomationId="CodeWrapLines"
+            IsItemClickEnabled="False"
+            SelectionMode="None"
+            Visibility="Collapsed">
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem">
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="MinHeight" Value="0" />
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="text:HighlightedLine">
+                    <controls:CodeLineControl Line="{x:Bind}" />
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+    </Grid>
 </UserControl>

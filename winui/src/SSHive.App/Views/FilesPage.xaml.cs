@@ -1152,6 +1152,7 @@ public sealed partial class FilesPage : UserControl
         preferences.ViewerCharacterSpacing = spacing;
         preferences.ViewerWordWrap = wrap;
 
+        LogBus.Instance.Debug("Preview", $"应用预览设置：字体={font} 字号={fontSize} 行高={lineHeight} 间距={spacing} 换行={wrap}");
         foreach (var tab in _tabs)
         {
             switch (tab.Content)

@@ -1,19 +1,23 @@
 using Microsoft.UI.Text;
-using SSHive.Core.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using SSHive.App.Controls;
+using SSHive.Core.Text;
 
 namespace SSHive.App.Views.Preview;
 
 /// <summary>
-/// 原生代码视图：RichTextBlock + 行号（TextMateSharp 高亮）。
-/// 用系统文本栈渲染，所以和界面其它文字一样清晰（WebView 的灰度抗锯齿会显得发糊）。
+/// 原生代码视图（TextMateSharp 高亮）。
+/// 不换行：行号列 + 单块 RichTextBlock；换行：逐行控件（行号在每行开头，换行不错位）。
+/// 两种模式都用系统文本栈，ClearType 清晰。
 /// </summary>
 public sealed partial class NativeCodeViewer : UserControl
 {
+    private List<HighlightedLine>? _lines;
     private Paragraph? _paragraph;
+    private bool _wrap;
 
     public NativeCodeViewer()
     {
@@ -22,49 +26,46 @@ public sealed partial class NativeCodeViewer : UserControl
 
     public void ApplySettings(string fontFamily, double fontSize, double lineHeight, int characterSpacing, bool wordWrap)
     {
+        CodeViewStyle.FontFamily = fontFamily;
+        CodeViewStyle.FontSize = fontSize;
+        CodeViewStyle.LineHeight = lineHeight;
+        CodeViewStyle.CharacterSpacing = characterSpacing;
+
         var family = new FontFamily(fontFamily);
-        CodeHost.FontFamily = family;
-        CodeHost.FontSize = fontSize;
-        CodeHost.LineHeight = lineHeight;
-        CodeHost.CharacterSpacing = characterSpacing;
-        CodeHost.TextWrapping = wordWrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
 
         Gutter.FontFamily = family;
         Gutter.FontSize = fontSize;
         Gutter.LineHeight = lineHeight;
         Gutter.CharacterSpacing = characterSpacing;
-        // 自动换行时物理行与逻辑行不再一一对应，行号会错位，直接隐藏
-        Gutter.Visibility = wordWrap ? Visibility.Collapsed : Visibility.Visible;
 
-        Scroll.HorizontalScrollBarVisibility = wordWrap
-            ? ScrollBarVisibility.Disabled
-            : ScrollBarVisibility.Auto;
+        CodeHost.FontFamily = family;
+        CodeHost.FontSize = fontSize;
+        CodeHost.LineHeight = lineHeight;
+        CodeHost.CharacterSpacing = characterSpacing;
 
         if (_paragraph is not null)
         {
             _paragraph.FontFamily = family;
             _paragraph.FontSize = fontSize;
         }
-    }
 
-    private static Windows.UI.Color ParseColor(string value)
-    {
-        var hex = value.TrimStart('#');
-        if (hex.Length < 6)
+        var modeChanged = _wrap != wordWrap;
+        _wrap = wordWrap;
+
+        Scroll.Visibility = wordWrap ? Visibility.Collapsed : Visibility.Visible;
+        WrapLines.Visibility = wordWrap ? Visibility.Visible : Visibility.Collapsed;
+
+        if (wordWrap && modeChanged && _lines is not null)
         {
-            return Windows.UI.Color.FromArgb(255, 200, 200, 200);
+            RefreshWrapLines();
         }
-
-        return Windows.UI.Color.FromArgb(
-            255,
-            Convert.ToByte(hex[..2], 16),
-            Convert.ToByte(hex[2..4], 16),
-            Convert.ToByte(hex[4..6], 16));
     }
 
     public void SetContent(IReadOnlyList<HighlightedLine> lines)
     {
-        Gutter.Text = string.Join('\n', Enumerable.Range(1, Math.Max(1, lines.Count)).Select(i => i.ToString()));
+        _lines = lines.ToList();
+
+        Gutter.Text = string.Join('\n', _lines.Select(l => l.Number.ToString()));
 
         var paragraph = new Paragraph
         {
@@ -72,9 +73,10 @@ public sealed partial class NativeCodeViewer : UserControl
             FontSize = CodeHost.FontSize,
         };
         _paragraph = paragraph;
-        for (var i = 0; i < lines.Count; i++)
+
+        for (var i = 0; i < _lines.Count; i++)
         {
-            foreach (var span in lines[i].Spans)
+            foreach (var span in _lines[i].Spans)
             {
                 var run = new Run { Text = span.Text };
                 if (span.Foreground is { Length: > 0 } hex)
@@ -95,7 +97,7 @@ public sealed partial class NativeCodeViewer : UserControl
                 paragraph.Inlines.Add(run);
             }
 
-            if (i < lines.Count - 1)
+            if (i < _lines.Count - 1)
             {
                 paragraph.Inlines.Add(new LineBreak());
             }
@@ -103,6 +105,34 @@ public sealed partial class NativeCodeViewer : UserControl
 
         CodeHost.Blocks.Clear();
         CodeHost.Blocks.Add(paragraph);
+
+        if (_wrap)
+        {
+            RefreshWrapLines();
+        }
+
         Scroll.ChangeView(0, 0, null, disableAnimation: true);
+    }
+
+    private void RefreshWrapLines()
+    {
+        var lines = _lines;
+        WrapLines.ItemsSource = null;
+        WrapLines.ItemsSource = lines;
+    }
+
+    private static Windows.UI.Color ParseColor(string value)
+    {
+        var hex = value.TrimStart('#');
+        if (hex.Length < 6)
+        {
+            return Windows.UI.Color.FromArgb(255, 200, 200, 200);
+        }
+
+        return Windows.UI.Color.FromArgb(
+            255,
+            Convert.ToByte(hex[..2], 16),
+            Convert.ToByte(hex[2..4], 16),
+            Convert.ToByte(hex[4..6], 16));
     }
 }
