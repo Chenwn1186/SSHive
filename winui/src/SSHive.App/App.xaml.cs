@@ -48,6 +48,8 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        LogFile.Initialize(Path.Combine(
+            SSHive.Core.Storage.AppPaths.LogsDirectory, "sshive.log"));
         // 配置读取是磁盘 IO：不阻塞 UI 线程，完成后再建窗口。
         _ = InitializeAndShowAsync();
     }
@@ -56,7 +58,7 @@ public partial class App : Application
     {
         try
         {
-            await Task.Run(() => AppHost.Instance.InitializeAsync()).ConfigureAwait(true);
+            await Task.Run(() => AppState.Instance.LoadAsync()).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
@@ -65,5 +67,8 @@ public partial class App : Application
 
         _window = new MainWindow();
         _window.Activate();
+
+        // 自动连接放在窗口显示之后：避免启动时先卡在网络上
+        _ = AppState.Instance.ApplyAutoConnectAsync();
     }
 }

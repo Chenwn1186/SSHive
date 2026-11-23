@@ -40,6 +40,11 @@ public sealed partial class TerminalHost : UserControl
     public TerminalHost()
     {
         InitializeComponent();
+        // TabView 切换/布局变化后尺寸会变：主动让 xterm 重新 fit，避免行列停在旧值。
+        // 用 LayoutUpdated 而不是 SizeChanged：TabView 首次布局时 WebView2 的
+        // 尺寸可能先给一次 0/极小值，之后再被父容器撑开（SizeChanged 不一定再触发）。
+        SizeChanged += (_, _) => SendCommand("fit");
+        LayoutUpdated += OnLayoutUpdated;
     }
 
     /// <summary>键盘输入（已按 xterm 的编码规则转成字符串，直接写远端即可）。</summary>
@@ -65,6 +70,21 @@ public sealed partial class TerminalHost : UserControl
     public event EventHandler<(int Chunks, int Bytes, int Total)>? Ack;
 
     public bool IsReady => _pageReady && _pageLoaded;
+
+    /// <summary>尚未投递给 JS 的字节数（用于背压）。</summary>
+    public int PendingBytes
+    {
+        get
+        {
+            lock (_pendingGate)
+            {
+                return _pending.Count;
+            }
+        }
+    }
+
+    /// <summary>最近一次选区文本（JS 在 onSelectionChange 时推上来的）。</summary>
+    public string LastSelection { get; private set; } = string.Empty;
 
     public async Task EnsureInitializedAsync()
     {
@@ -206,6 +226,9 @@ public sealed partial class TerminalHost : UserControl
         }
     }
 
+    /// <summary>复制当前选区。</summary>
+    public void CopySelection() => CopyToClipboard(LastSelection);
+
     public void CopyToClipboard(string text)
     {
         if (string.IsNullOrEmpty(text))
@@ -217,6 +240,24 @@ public sealed partial class TerminalHost : UserControl
         package.SetText(text);
         Clipboard.SetContent(package);
         LogBus.Instance.Debug("Terminal", $"已复制 {text.Length} 字符");
+    }
+
+    private double _lastWidth;
+    private double _lastHeight;
+
+    private void OnLayoutUpdated(object? sender, object e)
+    {
+        var width = ActualWidth;
+        var height = ActualHeight;
+        if (Math.Abs(width - _lastWidth) < 1 && Math.Abs(height - _lastHeight) < 1)
+        {
+            return;
+        }
+
+        _lastWidth = width;
+        _lastHeight = height;
+        LogBus.Instance.Debug("Terminal", $"宿主尺寸 {width:0}x{height:0}");
+        SendCommand("fit");
     }
 
     private void Enqueue(byte[] data)
@@ -345,7 +386,8 @@ public sealed partial class TerminalHost : UserControl
                 break;
 
             case "selection":
-                SelectionChanged?.Invoke(this, message.Text ?? string.Empty);
+                LastSelection = message.Text ?? string.Empty;
+                SelectionChanged?.Invoke(this, LastSelection);
                 break;
 
             case "copy":

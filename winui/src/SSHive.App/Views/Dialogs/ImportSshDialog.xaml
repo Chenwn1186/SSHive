@@ -1,0 +1,24 @@
+<ContentDialog
+    x:Class="SSHive.App.Views.Dialogs.ImportSshDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="从 ssh 命令导入"
+    PrimaryButtonText="导入"
+    CloseButtonText="取消"
+    DefaultButton="Primary">
+
+    <StackPanel Width="520" Spacing="10">
+        <TextBox
+            x:Name="CommandBox"
+            AcceptsReturn="True"
+            FontFamily="Cascadia Mono,Consolas"
+            Height="90"
+            PlaceholderText="ssh -L 8080:localhost:80 -p 2222 user@example.com"
+            TextWrapping="Wrap" />
+        <Button HorizontalAlignment="Left" Click="OnParseClick" Content="解析预览" />
+        <TextBlock
+            x:Name="PreviewText"
+            FontSize="12.5"
+            TextWrapping="Wrap" />
+    </StackPanel>
+</ContentDialog>

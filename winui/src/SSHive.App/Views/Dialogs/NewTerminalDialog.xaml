@@ -1,0 +1,21 @@
+<ContentDialog
+    x:Class="SSHive.App.Views.Dialogs.NewTerminalDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="新建终端"
+    PrimaryButtonText="打开"
+    CloseButtonText="取消"
+    DefaultButton="Primary">
+
+    <StackPanel Width="400" Spacing="8">
+        <TextBlock Text="选择一台已连接的服务器：" />
+        <ListView
+            x:Name="ServerList"
+            Height="220"
+            SelectionMode="Single" />
+        <TextBlock
+            x:Name="HintText"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            TextWrapping="Wrap" />
+    </StackPanel>
+</ContentDialog>

@@ -85,6 +85,13 @@ public sealed partial class LogsPage : UserControl
 
     private void Render()
     {
+        // 注意：XAML 里 LevelFilter 的 SelectedIndex 会在 InitializeComponent 期间触发
+        // SelectionChanged，此时其它控件字段还没赋值——必须等加载完成后再渲染。
+        if (!IsLoaded || LevelFilter is null || TagFilter is null || LogText is null)
+        {
+            return;
+        }
+
         var bus = LogBus.Instance;
         var minLevel = SelectedMinLevel();
         var tag = SelectedTag();
@@ -142,11 +149,11 @@ public sealed partial class LogsPage : UserControl
         var on = VerboseToggle.IsChecked == true;
         LogBus.Instance.SetVerbose(on);
 
-        var host = AppHost.Instance;
-        host.Settings.Preferences.VerboseLogging = on;
+        var state = AppState.Instance;
+        state.Preferences.VerboseLogging = on;
         try
         {
-            await host.SaveSettingsAsync();
+            await state.SaveSettingsAsync();
         }
         catch (Exception ex)
         {

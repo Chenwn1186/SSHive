@@ -2,14 +2,110 @@
     x:Class="SSHive.App.Views.FilesPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-    <Grid Padding="20">
-        <StackPanel VerticalAlignment="Top" Spacing="6">
-            <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="文件" />
-            <TextBlock
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                Text="P4 实现：SFTP 文件树与多标签、代码/Markdown/图片预览、下载与文件操作。"
-                TextWrapping="Wrap" />
-        </StackPanel>
+        <Border
+            Padding="12,6"
+            Background="{ThemeResource LayerFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+            BorderThickness="0,0,0,1">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <ComboBox
+                    x:Name="ServerCombo"
+                    MinWidth="220"
+                    AutomationProperties.AutomationId="FileServerCombo"
+                    SelectionChanged="OnServerChanged" />
+                <TextBlock
+                    x:Name="PathText"
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextTrimming="CharacterEllipsis"
+                    MaxWidth="320" />
+                <Button
+                    x:Name="RefreshButton"
+                    AutomationProperties.AutomationId="FileRefreshButton"
+                    Click="OnRefreshClick"
+                    Content="刷新" />
+                <Button
+                    x:Name="MkdirButton"
+                    AutomationProperties.AutomationId="FileMkdirButton"
+                    Click="OnMkdirClick"
+                    Content="新建文件夹" />
+                <Button
+                    x:Name="DownloadButton"
+                    AutomationProperties.AutomationId="FileDownloadButton"
+                    Click="OnDownloadClick"
+                    Content="下载" />
+                <Button
+                    x:Name="RenameButton"
+                    AutomationProperties.AutomationId="FileRenameButton"
+                    Click="OnRenameClick"
+                    Content="重命名" />
+                <Button
+                    x:Name="DeleteButton"
+                    AutomationProperties.AutomationId="FileDeleteButton"
+                    Click="OnDeleteClick"
+                    Content="删除" />
+                <Button
+                    x:Name="PropsButton"
+                    AutomationProperties.AutomationId="FilePropsButton"
+                    Click="OnPropsClick"
+                    Content="属性" />
+                <Button
+                    x:Name="TerminalButton"
+                    AutomationProperties.AutomationId="FileTerminalButton"
+                    Click="OnTerminalClick"
+                    Content="在此打开终端" />
+            </StackPanel>
+        </Border>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="340" />
+                <ColumnDefinition Width="1" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <TreeView
+                x:Name="Tree"
+                Grid.Column="0"
+                SelectionMode="Single" />
+
+            <Border Grid.Column="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border
+                    Grid.Row="0"
+                    Padding="8,4"
+                    Background="{ThemeResource LayerFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                    BorderThickness="0,0,0,1">
+                    <ScrollViewer
+                        HorizontalScrollBarVisibility="Auto"
+                        HorizontalScrollMode="Enabled"
+                        VerticalScrollMode="Disabled">
+                        <StackPanel x:Name="TabStrip" Orientation="Horizontal" Spacing="4" />
+                    </ScrollViewer>
+                </Border>
+
+                <Grid x:Name="PreviewArea" Grid.Row="1">
+                    <TextBlock
+                        x:Name="EmptyHint"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="选择左侧文件预览" />
+                </Grid>
+            </Grid>
+        </Grid>
     </Grid>
 </UserControl>

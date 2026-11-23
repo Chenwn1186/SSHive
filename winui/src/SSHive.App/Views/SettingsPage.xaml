@@ -1,0 +1,83 @@
+<UserControl
+    x:Class="SSHive.App.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer>
+        <StackPanel
+            MaxWidth="560"
+            Padding="20"
+            HorizontalAlignment="Left"
+            Spacing="18">
+
+            <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="设置" />
+
+            <StackPanel Spacing="6">
+                <TextBlock Text="版本与更新" />
+                <TextBlock
+                    x:Name="VersionText"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button
+                        x:Name="CheckButton"
+                        AutomationProperties.AutomationId="CheckUpdateButton"
+                        Click="OnCheckUpdateClick"
+                        Content="检查更新" />
+                    <Button
+                        x:Name="InstallButton"
+                        AutomationProperties.AutomationId="InstallUpdateButton"
+                        Click="OnInstallClick"
+                        Content="下载并更新"
+                        Visibility="Collapsed" />
+                </StackPanel>
+                <ProgressBar
+                    x:Name="Progress"
+                    Maximum="1"
+                    Visibility="Collapsed" />
+                <TextBlock
+                    x:Name="UpdateText"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+
+            <ToggleSwitch
+                x:Name="VerboseToggle"
+                Header="诊断模式（记录 TRACE 级日志）"
+                Toggled="OnVerboseToggled" />
+
+            <NumberBox
+                x:Name="WebScrollBox"
+                Header="网页滚轮倍率（1 = 系统手感）"
+                Maximum="10"
+                Minimum="1"
+                SpinButtonPlacementMode="Compact" />
+
+            <NumberBox
+                x:Name="TerminalScrollBox"
+                Header="终端滚轮倍率"
+                Maximum="10"
+                Minimum="1"
+                SpinButtonPlacementMode="Compact" />
+
+            <NumberBox
+                x:Name="ViewerScrollBox"
+                Header="文本预览滚轮倍率"
+                Maximum="8"
+                Minimum="0.5"
+                SmallChange="0.5"
+                SpinButtonPlacementMode="Compact" />
+
+            <TextBox x:Name="DownloadDirBox" Header="下载目录（留空用系统下载目录）" />
+
+            <Button
+                x:Name="SaveButton"
+                AutomationProperties.AutomationId="SaveSettingsButton"
+                Click="OnSaveClick"
+                Content="保存设置"
+                Style="{StaticResource AccentButtonStyle}" />
+
+            <TextBlock
+                x:Name="SaveText"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

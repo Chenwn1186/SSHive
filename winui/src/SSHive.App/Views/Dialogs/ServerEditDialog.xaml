@@ -1,0 +1,84 @@
+<ContentDialog
+    x:Class="SSHive.App.Views.Dialogs.ServerEditDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="服务器"
+    PrimaryButtonText="保存"
+    CloseButtonText="取消"
+    DefaultButton="Primary">
+
+    <ScrollViewer MaxHeight="560" Width="480">
+        <StackPanel Spacing="10">
+            <TextBox x:Name="NameBox" Header="名称" PlaceholderText="可留空，默认显示主机地址" />
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="120" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="HostBox" Header="主机" PlaceholderText="example.com 或 192.168.1.10" />
+                <NumberBox
+                    x:Name="PortBox"
+                    Grid.Column="1"
+                    Header="端口"
+                    Minimum="1"
+                    Maximum="65535"
+                    SpinButtonPlacementMode="Compact"
+                    Value="22" />
+            </Grid>
+            <TextBox x:Name="UserBox" Header="用户名" />
+
+            <ComboBox x:Name="AuthCombo" Header="认证方式" SelectedIndex="0" SelectionChanged="OnAuthChanged">
+                <ComboBoxItem Content="密码" />
+                <ComboBoxItem Content="私钥（PEM，可带口令）" />
+            </ComboBox>
+
+            <PasswordBox x:Name="PasswordBox" Header="密码" PasswordRevealMode="Peek" />
+            <StackPanel x:Name="KeyPanel" Spacing="8" Visibility="Collapsed">
+                <TextBox
+                    x:Name="KeyBox"
+                    AcceptsReturn="True"
+                    FontFamily="Cascadia Mono,Consolas"
+                    FontSize="12"
+                    Header="私钥"
+                    Height="150"
+                    PlaceholderText="-----BEGIN OPENSSH PRIVATE KEY-----"
+                    TextWrapping="NoWrap" />
+                <PasswordBox x:Name="PassphraseBox" Header="私钥口令（没有可留空）" PasswordRevealMode="Peek" />
+            </StackPanel>
+
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <NumberBox
+                    x:Name="KeepaliveBox"
+                    Header="keepalive 间隔（秒，0=关闭）"
+                    Maximum="3600"
+                    SpinButtonPlacementMode="Compact"
+                    Value="30" />
+                <NumberBox
+                    x:Name="SocksBox"
+                    Grid.Column="1"
+                    Header="SOCKS5 端口（0=关闭）"
+                    Maximum="65535"
+                    SpinButtonPlacementMode="Compact"
+                    Value="0" />
+            </Grid>
+
+            <StackPanel Orientation="Horizontal" Spacing="16">
+                <CheckBox x:Name="AutoConnectCheck" Content="启动后自动连接" />
+                <CheckBox x:Name="AutoReconnectCheck" Content="断线自动重连" IsChecked="True" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <Button x:Name="TestButton" AutomationProperties.AutomationId="TestConnectionButton" Click="OnTestClick" Content="测试连接" />
+                <TextBlock
+                    x:Name="TestResult"
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

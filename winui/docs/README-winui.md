@@ -66,7 +66,7 @@ $dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe"
 |---|---|
 | 配置（服务器/隧道/偏好） | `%LOCALAPPDATA%\SSHive\settings.json` |
 | 凭据（DPAPI 加密） | `%LOCALAPPDATA%\SSHive\secrets.dat` |
-| 日志导出 / 崩溃日志 | `%LOCALAPPDATA%\SSHive\logs\` |
+| 日志导出 / 崩溃日志 / 运行日志 | `%LOCALAPPDATA%\SSHive\logs\`（`sshive.log`、`crash.log`） |
 | WebView2 用户数据 | `<安装目录>\sshive.exe.WebView2`（存在旧版目录时沿用）或 `%LOCALAPPDATA%\SSHive\EBWebView` |
 
 ## 5. 目录结构
@@ -92,6 +92,9 @@ winui\
 | 从输入框点进终端后输入法失效 | 已实现"不可见 IME 中转"（`TerminalHost.ImeRelay`）；仍复现请记录（微软 IME + WebView2 已知问题） |
 | 自包含包 174MB | WinAppSDK 运行时 + .NET 运行时全量；可接受的绿色包体积，裁剪方案见 spike 报告第 6 节 |
 | WebView2 缺失 | 启动时终端/网页页会给出提示；安装 Evergreen Runtime 后重启即可 |
+| 标签条是自绘的（不是 WinUI TabView） | TabView 的内容区不会把 UserControl 撑满（实测高度只有 1px），终端/网页都改为"标签条 + 常驻内容网格" |
+| 文件预览暂无语法高亮 | 文本预览是只读等宽 TextBox（大文件也能开）；语法高亮（TextMate）列为后续优化 |
+| 下载只支持单个文件 | 目录下载未实现（与 Flutter 版行为一致） |
 
 ## 7. 测试
 

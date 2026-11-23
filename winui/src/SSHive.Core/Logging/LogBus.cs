@@ -175,7 +175,9 @@ public sealed class LogBus : IDisposable
                 return;
             }
 
-            _entries.Add(new LogEntry(DateTime.Now, level, tag, message));
+            var entry = new LogEntry(DateTime.Now, level, tag, message);
+            _entries.Add(entry);
+            LogFile.Append(entry.Format());
             if (_entries.Count > MaxEntries)
             {
                 _entries.RemoveRange(0, _entries.Count - MaxEntries);

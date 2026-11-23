@@ -19,6 +19,7 @@ public sealed partial class MainWindow : Window
         ["terminal"] = static () => new TerminalTabsPage(),
         ["files"] = static () => new FilesPage(),
         ["logs"] = static () => new LogsPage(),
+        ["settings"] = static () => new SettingsPage(),
     };
 
     /// <summary>
@@ -41,6 +42,10 @@ public sealed partial class MainWindow : Window
 
         Nav.SelectionChanged += OnNavSelectionChanged;
         Activated += OnWindowActivated;
+
+        AppState.Instance.Changed += OnAppStateChanged;
+        NavigationService.Instance.PageRequested += OnPageRequested;
+        Closed += OnWindowClosed;
 
         // 排障/自动化用：SSHIVE_START_PAGE=terminal 直接打开某个分区。
         var startTag = Environment.GetEnvironmentVariable("SSHIVE_START_PAGE");
@@ -67,6 +72,58 @@ public sealed partial class MainWindow : Window
         var titleBar = appWindow.TitleBar;
         titleBar.ButtonBackgroundColor = Colors.Transparent;
         titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+    }
+
+    private void OnAppStateChanged(object? sender, EventArgs e)
+    {
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            UpdateStatus();
+        }
+        else
+        {
+            DispatcherQueue.TryEnqueue(UpdateStatus);
+        }
+    }
+
+    private void OnPageRequested(string tag)
+    {
+        if (DispatcherQueue.HasThreadAccess)
+        {
+            SelectPage(tag);
+        }
+        else
+        {
+            DispatcherQueue.TryEnqueue(() => SelectPage(tag));
+        }
+    }
+
+    private void SelectPage(string tag)
+    {
+        foreach (var item in Nav.MenuItems.OfType<NavigationViewItem>())
+        {
+            if (item.Tag is string itemTag && string.Equals(itemTag, tag, StringComparison.Ordinal))
+            {
+                Nav.SelectedItem = item;
+                ShowPage(tag);
+                return;
+            }
+        }
+    }
+
+    private void OnWindowClosed(object sender, WindowEventArgs args)
+    {
+        AppState.Instance.Changed -= OnAppStateChanged;
+        NavigationService.Instance.PageRequested -= OnPageRequested;
+        // 退出前停隧道/断连接，避免远端残留会话
+        try
+        {
+            AppState.Instance.ShutdownAsync().GetAwaiter().GetResult();
+        }
+        catch
+        {
+            // 退出路径不抛
+        }
     }
 
     private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
@@ -118,9 +175,12 @@ public sealed partial class MainWindow : Window
 
     private void UpdateStatus()
     {
-        var host = AppHost.Instance;
+        var state = AppState.Instance;
         var version = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "2.0.0";
+        var connected = state.Servers.Count(s => state.SessionOf(s.Id)?.IsConnected == true);
+        var running = state.Tunnels.Count(t => state.RuntimeOf(t.Id)?.IsRunning == true);
         StatusText.Text =
-            $"v{version}　·　{host.Settings.Servers.Count} 个服务器　·　{host.Settings.Tunnels.Count} 条隧道";
+            $"v{version}　·　{state.Servers.Count} 个服务器（{connected} 已连接）　·　" +
+            $"{state.Tunnels.Count} 条隧道（{running} 运行中）";
     }
 }

@@ -1,0 +1,36 @@
+<ContentDialog
+    x:Class="SSHive.App.Views.Dialogs.NewWebTabDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="新建网页标签"
+    PrimaryButtonText="打开"
+    CloseButtonText="取消"
+    DefaultButton="Primary">
+
+    <StackPanel Width="520" Spacing="10">
+        <TextBox
+            x:Name="UrlBox"
+            Header="网址"
+            PlaceholderText="http://127.0.0.1:8080"
+            Text="http://127.0.0.1:" />
+
+        <StackPanel Orientation="Horizontal" Spacing="10">
+            <TextBlock
+                VerticalAlignment="Center"
+                Text="DeepSeek Harness 地址" />
+            <Button
+                x:Name="FetchButton"
+                AutomationProperties.AutomationId="FetchDshButton"
+                Click="OnFetchClick"
+                Content="自动获取最新地址" />
+        </StackPanel>
+        <TextBlock
+            x:Name="HintText"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            TextWrapping="Wrap" />
+        <StackPanel x:Name="EndpointPanel" Spacing="6" />
+
+        <TextBlock x:Name="TunnelHeader" Text="运行中的隧道" Visibility="Collapsed" />
+        <StackPanel x:Name="TunnelPanel" Spacing="6" />
+    </StackPanel>
+</ContentDialog>

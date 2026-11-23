@@ -53,6 +53,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="Markdown\**\*"
+             Link="Markdown\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Terminal\**\*"
              Link="Terminal\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest"
