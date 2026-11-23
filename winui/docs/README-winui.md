@@ -48,6 +48,7 @@ $dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe"
 
 - `SSHIVE_START_PAGE=terminal|files|web|tunnels|servers|logs|settings`：启动直接进入指定分区；
 - `SSHIVE_OPEN_FILE=/远端/文件/路径`：文件页启动后直接打开该文件（验收/排障用）；
+- 文件页工具栏"Aa"：文本/代码预览的字体、字号、行高、字符间距、自动换行（立即生效并持久化）；
 - `SSHIVE_TERMINAL_DEVTOOLS=1`：允许终端 WebView2 打开 DevTools（F12）；
 - `SSHIVE_FAKE_VERSION=1.0.0`：让更新检查认为当前版本更旧（测更新流程用）。
 
@@ -103,7 +104,7 @@ winui\
 | 自包含包 174MB | WinAppSDK 运行时 + .NET 运行时全量；可接受的绿色包体积，裁剪方案见 spike 报告第 6 节 |
 | WebView2 缺失 | 启动时终端/网页页会给出提示；安装 Evergreen Runtime 后重启即可 |
 | 标签条是自绘的（不是 WinUI TabView） | TabView 的内容区不会把 UserControl 撑满（实测高度只有 1px），终端/网页都改为"标签条 + 常驻内容网格" |
-| 文本预览 | 普通文本用 TextBlock（必须给不透明背景，否则 WinUI 会禁用 ClearType，字会发糊）；代码/配置类文件走 highlight.js（190+ 语言、带行号） |
+| 文本预览 | 普通文本用 TextBlock、代码用 TextMateSharp 原生高亮 + RichTextBlock（都是系统文本栈，ClearType 清晰）；字体/字号/行高/字符间距/自动换行可在文件页"Aa"里调 |
 | 下载只支持单个文件 | 目录下载未实现（与 Flutter 版行为一致） |
 
 ## 7. 测试

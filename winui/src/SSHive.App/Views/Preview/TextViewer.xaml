@@ -18,10 +18,10 @@
         <TextBlock
             x:Name="Body"
             Foreground="{ThemeResource TextFillColorPrimaryBrush}"
-            FontFamily="Cascadia Mono,Consolas"
-            FontSize="12.5"
+            FontFamily="Cascadia Mono, Consolas"
+            FontSize="13"
             IsTextSelectionEnabled="True"
-            LineHeight="19"
+            LineHeight="20"
             TextWrapping="NoWrap" />
     </ScrollViewer>
 </UserControl>

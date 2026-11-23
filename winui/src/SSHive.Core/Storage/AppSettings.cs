@@ -27,6 +27,26 @@ public sealed class Preferences
     [JsonPropertyName("viewerFontKey")]
     public string? ViewerFontKey { get; set; }
 
+    /// <summary>文本/代码预览字体族（逗号分隔的候选）。</summary>
+    [JsonPropertyName("viewerFontFamily")]
+    public string ViewerFontFamily { get; set; } = "Cascadia Mono, Consolas";
+
+    /// <summary>文本/代码预览字号（DIP）。</summary>
+    [JsonPropertyName("viewerFontSize")]
+    public double ViewerFontSize { get; set; } = 13;
+
+    /// <summary>文本/代码预览行高（DIP）。</summary>
+    [JsonPropertyName("viewerLineHeight")]
+    public double ViewerLineHeight { get; set; } = 20;
+
+    /// <summary>字符间距（1/1000 em，0 = 默认）。</summary>
+    [JsonPropertyName("viewerCharacterSpacing")]
+    public int ViewerCharacterSpacing { get; set; }
+
+    /// <summary>文本/代码预览是否自动换行。</summary>
+    [JsonPropertyName("viewerWordWrap")]
+    public bool ViewerWordWrap { get; set; }
+
     /// <summary>文本预览滚轮倍率（1 = 标准）。</summary>
     [JsonPropertyName("viewerScrollFactor")]
     public double ViewerScrollFactor { get; set; } = 1.0;

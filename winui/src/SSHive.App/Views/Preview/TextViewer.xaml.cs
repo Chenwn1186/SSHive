@@ -13,6 +13,18 @@ public sealed partial class TextViewer : UserControl
         InitializeComponent();
     }
 
+    public void ApplySettings(string fontFamily, double fontSize, double lineHeight, int characterSpacing, bool wordWrap)
+    {
+        Body.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(fontFamily);
+        Body.FontSize = fontSize;
+        Body.LineHeight = lineHeight;
+        Body.CharacterSpacing = characterSpacing;
+        Body.TextWrapping = wordWrap ? Microsoft.UI.Xaml.TextWrapping.Wrap : Microsoft.UI.Xaml.TextWrapping.NoWrap;
+        Scroll.HorizontalScrollBarVisibility = wordWrap
+            ? ScrollBarVisibility.Disabled
+            : ScrollBarVisibility.Auto;
+    }
+
     public void SetText(string text)
     {
         Body.Text = text;

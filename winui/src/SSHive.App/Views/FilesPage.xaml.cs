@@ -112,7 +112,16 @@ public sealed partial class FilesPage : UserControl
     private string? _pendingServerId;
     private string? _selectedPath;
     private int _activeTab = -1;
+    private static readonly string[] ViewerFonts =
+    {
+        "Cascadia Mono",
+        "Cascadia Code",
+        "Consolas",
+        "Courier New",
+    };
+
     private bool _suppressSelection;
+    private bool _suppressViewerSettings;
     private bool _startupFileOpened;
 
     public FilesPage()
@@ -131,6 +140,7 @@ public sealed partial class FilesPage : UserControl
         AppState.Instance.Changed += OnAppStateChanged;
 
         BuildServerList();
+        InitializeViewerSettings();
 
         if (ServerCombo.Items.Count == 0)
         {
@@ -222,10 +232,42 @@ public sealed partial class FilesPage : UserControl
         }
     }
 
-    private void OnSplitterDragDelta(object sender, DragDeltaEventArgs e)
+    private bool _splitterDragging;
+    private double _splitterStartX;
+    private double _splitterStartWidth;
+
+    private void OnSplitterPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        var width = Math.Clamp(ExplorerColumn.ActualWidth + e.HorizontalChange, MinExplorerWidth, MaxExplorerWidth);
-        ExplorerColumn.Width = new GridLength(width);
+        _splitterDragging = true;
+        _splitterStartX = e.GetCurrentPoint(this).Position.X;
+        _splitterStartWidth = ExplorerColumn.ActualWidth;
+        Splitter.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void OnSplitterMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (!_splitterDragging)
+        {
+            return;
+        }
+
+        var delta = e.GetCurrentPoint(this).Position.X - _splitterStartX;
+        ExplorerColumn.Width = new GridLength(
+            Math.Clamp(_splitterStartWidth + delta, MinExplorerWidth, MaxExplorerWidth));
+        e.Handled = true;
+    }
+
+    private void OnSplitterReleased(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (!_splitterDragging)
+        {
+            return;
+        }
+
+        _splitterDragging = false;
+        Splitter.ReleasePointerCapture(e.Pointer);
+        e.Handled = true;
     }
 
     private void SelectServer(string serverId)
@@ -691,16 +733,33 @@ public sealed partial class FilesPage : UserControl
                 else
                 {
                     var note = truncated ? Environment.NewLine + Environment.NewLine + "…（文件过大，已截断）" : string.Empty;
-                    if (CodeViewer.IsSupported(extension))
+                    var dark = IsDarkTheme();
+                    var highlighted = CodeHighlighting.IsSupported(extension)
+                        ? await Task.Run(() => CodeHighlighting.Highlight(text + note, extension, dark))
+                        : null;
+
+                    if (highlighted is not null)
                     {
-                        var code = new CodeViewer();
-                        await code.LoadAsync(text + note, extension, IsDarkTheme());
+                        var code = new NativeCodeViewer();
+                        code.ApplySettings(
+                            AppState.Instance.Preferences.ViewerFontFamily,
+                            AppState.Instance.Preferences.ViewerFontSize,
+                            AppState.Instance.Preferences.ViewerLineHeight,
+                            AppState.Instance.Preferences.ViewerCharacterSpacing,
+                            AppState.Instance.Preferences.ViewerWordWrap);
+                        code.SetContent(highlighted);
                         AutomationProperties.SetAutomationId(code, "FilePreviewCode");
                         content = code;
                     }
                     else
                     {
                         var viewer = new TextViewer();
+                        viewer.ApplySettings(
+                            AppState.Instance.Preferences.ViewerFontFamily,
+                            AppState.Instance.Preferences.ViewerFontSize,
+                            AppState.Instance.Preferences.ViewerLineHeight,
+                            AppState.Instance.Preferences.ViewerCharacterSpacing,
+                            AppState.Instance.Preferences.ViewerWordWrap);
                         viewer.SetText(text + note);
                         AutomationProperties.SetAutomationId(viewer, "FilePreviewText");
                         content = viewer;
@@ -1045,6 +1104,79 @@ public sealed partial class FilesPage : UserControl
     }
 
     // ---------------------------------------------------------------------
+
+    private void InitializeViewerSettings()
+    {
+        _suppressViewerSettings = true;
+        try
+        {
+            var preferences = AppState.Instance.Preferences;
+            FontCombo.ItemsSource = ViewerFonts.ToList();
+            var selected = ViewerFonts.FirstOrDefault(f =>
+                preferences.ViewerFontFamily.Contains(f, StringComparison.OrdinalIgnoreCase));
+            FontCombo.SelectedItem = selected ?? ViewerFonts[0];
+            FontSizeBox.Value = preferences.ViewerFontSize;
+            LineHeightBox.Value = preferences.ViewerLineHeight;
+            SpacingBox.Value = preferences.ViewerCharacterSpacing;
+            WrapSwitch.IsOn = preferences.ViewerWordWrap;
+        }
+        finally
+        {
+            _suppressViewerSettings = false;
+        }
+    }
+
+    private void OnViewerSettingChanged(object sender, SelectionChangedEventArgs e) => ApplyViewerSettings();
+
+    private void OnViewerNumberChanged(NumberBox sender, NumberBoxValueChangedEventArgs args) => ApplyViewerSettings();
+
+    private void OnViewerWrapToggled(object sender, RoutedEventArgs e) => ApplyViewerSettings();
+
+    private void ApplyViewerSettings()
+    {
+        if (_suppressViewerSettings)
+        {
+            return;
+        }
+
+        var font = FontCombo.SelectedItem as string ?? ViewerFonts[0];
+        var fontSize = double.IsNaN(FontSizeBox.Value) ? 13 : FontSizeBox.Value;
+        var lineHeight = double.IsNaN(LineHeightBox.Value) ? 20 : LineHeightBox.Value;
+        var spacing = double.IsNaN(SpacingBox.Value) ? 0 : (int)SpacingBox.Value;
+        var wrap = WrapSwitch.IsOn;
+
+        var preferences = AppState.Instance.Preferences;
+        preferences.ViewerFontFamily = font;
+        preferences.ViewerFontSize = fontSize;
+        preferences.ViewerLineHeight = lineHeight;
+        preferences.ViewerCharacterSpacing = spacing;
+        preferences.ViewerWordWrap = wrap;
+
+        foreach (var tab in _tabs)
+        {
+            switch (tab.Content)
+            {
+                case TextViewer textViewer:
+                    textViewer.ApplySettings(font, fontSize, lineHeight, spacing, wrap);
+                    break;
+                case NativeCodeViewer codeViewer:
+                    codeViewer.ApplySettings(font, fontSize, lineHeight, spacing, wrap);
+                    break;
+            }
+        }
+    }
+
+    private async void OnViewerSettingsClosed(object sender, object e)
+    {
+        try
+        {
+            await AppState.Instance.SaveSettingsAsync();
+        }
+        catch (Exception ex)
+        {
+            LogBus.Instance.Warn("Files", $"保存预览设置失败：{ex.Message}");
+        }
+    }
 
     private Task RunOnUiAsync(Action action)
     {
