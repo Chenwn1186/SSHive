@@ -162,7 +162,7 @@ D:\FlutterProjects\SSHive\
 
 | 任务 | 交付 |
 |---|---|
-| P0-1 安装 .NET 10 SDK；确认/安装 Windows SDK（10.0.26100+）；`dotnet --info` 存档 | 环境记录（写进 `winui/docs/README-winui.md`） |
+| P0-1 安装 .NET 10 SDK（用户目录，免管理员）；`dotnet --info` 存档。Windows SDK 实测不需要，跳过 | 环境记录（已写入 `winui/docs/README-winui.md`） |
 | P0-2 创建 `winui/` 解决方案（Core/App/Tests），配 `Directory.Build.props`/`Packages.props`/`nuget.config` | `dotnet build` 通过 |
 | P0-3 `MainWindow` 壳：自定义标题栏、Mica、NavigationView 6 区、底部状态条、页面常驻切换 | 空壳可启动/可截图 |
 | P0-4 `LogBus` + 日志页（级别/标签过滤、复制、保存、跟随） | 日志页可用 |

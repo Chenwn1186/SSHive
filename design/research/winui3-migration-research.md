@@ -89,7 +89,7 @@ Avalonia/MAUI 会把跨平台抽象再带回来（而我们 Android 已用 Flutt
 |---|---|---|
 | Windows App SDK | 最新稳定 **2.7.0**（2026-11-17）；2.x 从 2.0（2026-04-29）起用语义化版本；最低支持 **Win10 1809（17763）** | 用 2.7.0 |
 | WinUI 开源状态 | 2026-08 起主干开发已在 GitHub 公开（PR 仍以微软为主） | 可跟踪 issue/源码定位问题 |
-| .NET SDK | 本机 `C:\Program Files\dotnet\sdk\9.0.312`（仅 9.0） | **需装 .NET 10 SDK**（9.0 已过支持期） |
+| .NET SDK | 系统只有 9.0.312（已过支持期）；已补装 **10.0.404** 到 `%USERPROFILE%\.dotnet`（免管理员） | 用 10.0（LTS） |
 | Visual Studio | `D:\Program Files\Microsoft Visual Studio\2022\Community`（MSVC 14.44，Flutter Windows 构建在用） | 可作为备选 IDE；命令行 `dotnet build` 即可，不必装 VS 模板 |
 | Windows SDK | 默认位置 `C:\Program Files (x86)\Windows Kits\10` **未发现**（需 shell 复核） | 缺失则安装 Windows SDK 10.0.26100+（WinAppSDK 需要 Windows SDK 才能编译） |
 | 构建方式 | 官方 FAQ：WinUI 3 **不需要 Visual Studio**，`dotnet build` 即可；模板可用 `winapp new` 或手写 csproj | 采用命令行构建 + 一个 ps1 一键脚本 |

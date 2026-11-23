@@ -1,15 +1,41 @@
 <UserControl
     x:Class="SSHive.App.Views.TerminalTabsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:terminal="using:SSHive.App.Terminal">
 
-    <Grid Padding="20">
-        <StackPanel VerticalAlignment="Top" Spacing="6">
-            <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="终端" />
-            <TextBlock
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                Text="P3 实现：SSH PTY + xterm.js（WebView2 原生宿主）、快捷栏、多标签。"
-                TextWrapping="Wrap" />
-        </StackPanel>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- P0.5 自检工具条：验证键盘/输入法/滚轮/粘贴/焦点。P3 会换成正式终端页。 -->
+        <Border
+            Grid.Row="0"
+            Padding="12,8"
+            Background="{ThemeResource LayerFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+            BorderThickness="0,0,0,1">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBox
+                    x:Name="ImeProbe"
+                    Width="230"
+                    PlaceholderText="先在此输入中文，再点终端继续输入"
+                    ToolTipService.ToolTip="验证 TextBox → WebView2 的中文输入法切换" />
+                <Button x:Name="SampleButton" AutomationProperties.AutomationId="SampleButton" Content="写示例" Click="OnWriteSampleClick" />
+                <Button x:Name="BulkButton" AutomationProperties.AutomationId="BulkButton" Content="写 500 行" Click="OnWriteBulkClick" />
+                <Button x:Name="PasteButton" AutomationProperties.AutomationId="PasteButton" Content="粘贴" Click="OnPasteClick" />
+                <Button x:Name="FocusButton" AutomationProperties.AutomationId="FocusButton" Content="聚焦终端" Click="OnFocusClick" />
+                <Button x:Name="DiagButton" AutomationProperties.AutomationId="DiagButton" Content="诊断" Click="OnDiagClick" />
+                <TextBlock
+                    x:Name="HintText"
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}" />
+            </StackPanel>
+        </Border>
+
+        <terminal:TerminalHost x:Name="Terminal" Grid.Row="1" />
     </Grid>
 </UserControl>

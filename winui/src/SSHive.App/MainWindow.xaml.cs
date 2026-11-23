@@ -40,8 +40,15 @@ public sealed partial class MainWindow : Window
         UpdateStatus();
 
         Nav.SelectionChanged += OnNavSelectionChanged;
-        Nav.SelectedItem = Nav.MenuItems[0];
-        ShowPage("servers");
+        Activated += OnWindowActivated;
+
+        // 排障/自动化用：SSHIVE_START_PAGE=terminal 直接打开某个分区。
+        var startTag = Environment.GetEnvironmentVariable("SSHIVE_START_PAGE");
+        var startItem = Nav.MenuItems
+            .OfType<NavigationViewItem>()
+            .FirstOrDefault(item => item.Tag is string tag && string.Equals(tag, startTag, StringComparison.Ordinal));
+        Nav.SelectedItem = startItem ?? Nav.MenuItems[0];
+        ShowPage(startItem?.Tag as string ?? "servers");
     }
 
     private void ConfigureWindow()
@@ -60,6 +67,21 @@ public sealed partial class MainWindow : Window
         var titleBar = appWindow.TitleBar;
         titleBar.ButtonBackgroundColor = Colors.Transparent;
         titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+    }
+
+    private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState == WindowActivationState.Deactivated)
+        {
+            return;
+        }
+
+        // 窗口刚激活时 Win32 焦点还在窗口上：终端需要显式再要一次焦点，
+        // 否则"启动后直接打字"会落到导航栏（表现为按键无效）。
+        if (ContentHost.Content is TerminalTabsPage terminalPage)
+        {
+            DispatcherQueue.TryEnqueue(() => terminalPage.BringTerminalFocus());
+        }
     }
 
     private void OnNavSelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -86,6 +108,11 @@ public sealed partial class MainWindow : Window
         if (!ReferenceEquals(ContentHost.Content, page))
         {
             ContentHost.Content = page;
+        }
+
+        if (page is TerminalTabsPage terminalPage)
+        {
+            DispatcherQueue.TryEnqueue(() => terminalPage.BringTerminalFocus());
         }
     }
 
