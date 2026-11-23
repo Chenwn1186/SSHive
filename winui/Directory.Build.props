@@ -1,0 +1,23 @@
+<Project>
+
+  <!-- 全局编译设置：所有项目共用。警告即错误，避免"先绿后红"。 -->
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <Deterministic>true</Deterministic>
+    <Version>2.0.0</Version>
+    <Company>com.chenwnx</Company>
+    <Product>SSHive</Product>
+    <Copyright>Copyright © com.chenwnx</Copyright>
+  </PropertyGroup>
+
+  <!-- 产品版本号单一来源：Android 侧 pubspec.yaml 与本处保持一致。 -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+</Project>

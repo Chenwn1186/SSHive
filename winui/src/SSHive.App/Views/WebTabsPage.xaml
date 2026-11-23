@@ -1,0 +1,15 @@
+<UserControl
+    x:Class="SSHive.App.Views.WebTabsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid Padding="20">
+        <StackPanel VerticalAlignment="Top" Spacing="6">
+            <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="网页" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Text="P2 实现：WebView2 多标签、Cookie 持久、dsh 地址发现与 token 刷新。"
+                TextWrapping="Wrap" />
+        </StackPanel>
+    </Grid>
+</UserControl>

@@ -1,0 +1,15 @@
+<UserControl
+    x:Class="SSHive.App.Views.TerminalTabsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid Padding="20">
+        <StackPanel VerticalAlignment="Top" Spacing="6">
+            <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="终端" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Text="P3 实现：SSH PTY + xterm.js（WebView2 原生宿主）、快捷栏、多标签。"
+                TextWrapping="Wrap" />
+        </StackPanel>
+    </Grid>
+</UserControl>

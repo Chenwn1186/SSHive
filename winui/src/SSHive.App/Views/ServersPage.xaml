@@ -1,0 +1,15 @@
+<UserControl
+    x:Class="SSHive.App.Views.ServersPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid Padding="20">
+        <StackPanel VerticalAlignment="Top" Spacing="6">
+            <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="服务器" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Text="P1 实现：服务器卡片（连接/断开/指纹/错误）、编辑页、ssh 命令导入。"
+                TextWrapping="Wrap" />
+        </StackPanel>
+    </Grid>
+</UserControl>
