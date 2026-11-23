@@ -120,6 +120,72 @@ public sealed class SftpBrowser
         LogBus.Instance.Info("Files", $"已下载 {remotePath} → {localPath}");
     }
 
+    /// <summary>递归下载整个目录（保持相对目录结构），进度按文件数汇报。</summary>
+    public async Task DownloadDirectoryAsync(
+        string remoteDirectory,
+        string localDirectory,
+        IProgress<(int Done, int Total, string Current)>? progress = null,
+        CancellationToken ct = default)
+    {
+        var sftp = await _session.GetSftpAsync(ct).ConfigureAwait(false);
+        var files = await Task.Run(() => CollectFiles(sftp, remoteDirectory), ct).ConfigureAwait(false);
+        Directory.CreateDirectory(localDirectory);
+
+        var done = 0;
+        foreach (var (remotePath, relative) in files)
+        {
+            ct.ThrowIfCancellationRequested();
+            var target = Path.Combine(localDirectory, relative.Replace('/', Path.DirectorySeparatorChar));
+            var targetDir = Path.GetDirectoryName(target);
+            if (!string.IsNullOrEmpty(targetDir))
+            {
+                Directory.CreateDirectory(targetDir);
+            }
+
+            await using (var stream = File.Create(target))
+            {
+                await sftp.DownloadFileAsync(remotePath, stream, ct).ConfigureAwait(false);
+            }
+
+            done++;
+            progress?.Report((done, files.Count, relative));
+        }
+
+        LogBus.Instance.Info("Files", $"已下载目录 {remoteDirectory} → {localDirectory}（{done} 个文件）");
+    }
+
+    private static List<(string RemotePath, string Relative)> CollectFiles(SftpClient sftp, string root)
+    {
+        var result = new List<(string, string)>();
+        var pending = new Stack<(string Path, string Relative)>();
+        pending.Push((root, string.Empty));
+
+        while (pending.Count > 0)
+        {
+            var (path, relative) = pending.Pop();
+            foreach (var entry in sftp.ListDirectory(path))
+            {
+                if (entry.Name is "." or "..")
+                {
+                    continue;
+                }
+
+                var childRelative = string.IsNullOrEmpty(relative) ? entry.Name : relative + "/" + entry.Name;
+                var childPath = Join(path, entry.Name);
+                if (entry.IsDirectory)
+                {
+                    pending.Push((childPath, childRelative));
+                }
+                else
+                {
+                    result.Add((childPath, childRelative));
+                }
+            }
+        }
+
+        return result;
+    }
+
     /// <summary>读取文本预览（最多 <paramref name="maxBytes"/> 字节，超出部分截断）。</summary>
     public async Task<(byte[] Bytes, bool Truncated)> ReadAsync(
         string remotePath,

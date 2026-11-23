@@ -5,6 +5,7 @@ using Windows.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -128,6 +129,8 @@ public sealed partial class FilesPage : UserControl
     {
         InitializeComponent();
         TreeList.ItemsSource = _rows;
+        // ListView 会把右键事件标记为已处理，必须用 handledEventsToo 才能收到
+        TreeList.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnTreePointerPressed), true);
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -502,6 +505,7 @@ public sealed partial class FilesPage : UserControl
         }
 
         _selectedPath = row.Path;
+        _contextRow = null;
         if (row.IsDirectory)
         {
             await ToggleAsync(row.Path);
@@ -1013,27 +1017,133 @@ public sealed partial class FilesPage : UserControl
 
     private async void OnDownloadClick(object sender, RoutedEventArgs e)
     {
-        var node = SelectedNode;
-        if (_browser is null || node is null || node.IsDirectory)
+        if (SelectedNode is { } node && _rowByPath.TryGetValue(node.Path, out var row))
         {
-            await MessageAsync("下载", "请选择一个文件（目录下载暂不支持）");
+            await DownloadRowAsync(row);
+        }
+    }
+
+    private FileTreeRow? _contextRow;
+
+    private void OnTreePointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(TreeList);
+        if (!point.Properties.IsRightButtonPressed || FindRow(e.OriginalSource as DependencyObject) is not { } row)
+        {
             return;
         }
 
-        var directory = AppState.Instance.Preferences.DownloadDirectory;
-        if (string.IsNullOrWhiteSpace(directory))
+        _contextRow = row;
+        _selectedPath = row.Path;
+        UpdateBreadcrumb(row.Path);
+
+        if (_rowByPath.TryGetValue(row.Path, out var rowItem))
         {
-            directory = Core.Storage.AppPaths.DefaultDownloadDirectory;
+            _suppressSelection = true;
+            try
+            {
+                TreeList.SelectedItem = rowItem;
+            }
+            finally
+            {
+                _suppressSelection = false;
+            }
         }
 
-        Directory.CreateDirectory(directory);
-        var target = UniquePath(Path.Combine(directory, node.Name));
+        // 不处理事件，让 ListView 自己的 ContextFlyout 正常弹出
+    }
 
-        var bar = new ProgressBar { Minimum = 0, Maximum = 1, Value = 0, Width = 320 };
+    private void OnTreeContextMenuOpening(object sender, object e)
+    {
+        var row = _contextRow;
+        if (row is null && SelectedNode is { } node)
+        {
+            _rowByPath.TryGetValue(node.Path, out row);
+        }
+
+        MenuTerminal.IsEnabled = row is not null;
+        MenuDownload.IsEnabled = row is not null;
+        if (row is not null)
+        {
+            MenuDownload.Text = row.IsDirectory ? "下载文件夹到本地" : "下载文件到本地";
+        }
+    }
+
+    private void OnMenuTerminalClick(object sender, RoutedEventArgs e)
+    {
+        if (_contextRow is { } row)
+        {
+            NavigationService.Instance.OpenTerminal(
+                _serverId,
+                row.IsDirectory ? row.Path : SftpBrowser.ParentOf(row.Path));
+            NavigationService.Instance.GoToPage("terminal");
+        }
+    }
+
+    private async void OnMenuDownloadClick(object sender, RoutedEventArgs e)
+    {
+        if (_contextRow is { } row)
+        {
+            await DownloadRowAsync(row);
+        }
+    }
+
+    private static FileTreeRow? FindRow(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is FrameworkElement { DataContext: FileTreeRow row })
+            {
+                return row;
+            }
+
+            source = VisualTreeHelper.GetParent(source);
+        }
+
+        return null;
+    }
+
+    private async Task DownloadRowAsync(FileTreeRow row)
+    {
+        if (_browser is null)
+        {
+            return;
+        }
+
+        if (row.IsDirectory)
+        {
+            await DownloadDirectoryAsync(row);
+        }
+        else
+        {
+            await DownloadFileAsync(row);
+        }
+    }
+
+    private async Task DownloadFileAsync(FileTreeRow row)
+    {
+        var file = await Pickers.PickSaveFileAsync(row.Name, App.MainWindowHandle);
+        if (file?.Path is not { Length: > 0 } target)
+        {
+            return;
+        }
+
+        RememberDownloadLocation(Path.GetDirectoryName(target));
+        await RunFileDownloadAsync(row, target);
+    }
+
+    private async Task RunFileDownloadAsync(FileTreeRow row, string target)
+    {
+        if (_browser is null)
+        {
+            return;
+        }
+
+        var bar = new ProgressBar { Minimum = 0, Maximum = 1, Value = 0, Width = 340 };
         var label = new TextBlock { Text = "准备下载…" };
         var dialog = new ContentDialog
         {
-            Title = $"下载 {node.Name}",
+            Title = $"下载 {row.Name}",
             Content = new StackPanel { Spacing = 8, Children = { bar, label } },
             CloseButtonText = "取消",
             XamlRoot = XamlRoot,
@@ -1058,7 +1168,7 @@ public sealed partial class FilesPage : UserControl
                 }
             });
 
-            await _browser.DownloadAsync(node.Path, target, progress, cts.Token);
+            await _browser.DownloadAsync(row.Path, target, progress, cts.Token);
             dialog.Hide();
             await MessageAsync("下载完成", target);
         }
@@ -1075,6 +1185,70 @@ public sealed partial class FilesPage : UserControl
         {
             await showing;
         }
+    }
+
+    private async Task DownloadDirectoryAsync(FileTreeRow row)
+    {
+        var folder = await Pickers.PickFolderAsync(App.MainWindowHandle);
+        if (folder?.Path is not { Length: > 0 } root)
+        {
+            return;
+        }
+
+        RememberDownloadLocation(root);
+        var target = Path.Combine(root, row.Name);
+        var bar = new ProgressBar { Minimum = 0, Maximum = 1, Value = 0, Width = 340, IsIndeterminate = true };
+        var label = new TextBlock { Text = "正在扫描目录…" };
+        var dialog = new ContentDialog
+        {
+            Title = $"下载文件夹 {row.Name}",
+            Content = new StackPanel { Spacing = 8, Children = { bar, label } },
+            CloseButtonText = "取消",
+            XamlRoot = XamlRoot,
+        };
+
+        using var cts = new CancellationTokenSource();
+        dialog.CloseButtonClick += (_, _) => cts.Cancel();
+        var showing = dialog.ShowAsync();
+
+        try
+        {
+            var progress = new Progress<(int Done, int Total, string Current)>(pair =>
+            {
+                bar.IsIndeterminate = false;
+                bar.Maximum = Math.Max(1, pair.Total);
+                bar.Value = pair.Done;
+                label.Text = $"{pair.Done}/{pair.Total}  {pair.Current}";
+            });
+
+            await _browser!.DownloadDirectoryAsync(row.Path, target, progress, cts.Token);
+            dialog.Hide();
+            await MessageAsync("下载完成", target);
+        }
+        catch (OperationCanceledException)
+        {
+            dialog.Hide();
+        }
+        catch (Exception ex)
+        {
+            dialog.Hide();
+            await MessageAsync("下载失败", ex.Message);
+        }
+        finally
+        {
+            await showing;
+        }
+    }
+
+    private void RememberDownloadLocation(string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            return;
+        }
+
+        AppState.Instance.Preferences.DownloadDirectory = directory;
+        _ = AppState.Instance.SaveSettingsAsync();
     }
 
     private void OnTerminalClick(object sender, RoutedEventArgs e)

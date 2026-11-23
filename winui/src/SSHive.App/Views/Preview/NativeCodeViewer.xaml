@@ -46,6 +46,8 @@
         <!-- 自动换行：逐行渲染（行号跟着逻辑行走，换行不会错位） -->
         <ListView
             x:Name="WrapLines"
+            Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+            Padding="0,8,16,16"
             AutomationProperties.AutomationId="CodeWrapLines"
             IsItemClickEnabled="False"
             SelectionMode="None"

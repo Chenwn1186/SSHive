@@ -126,6 +126,18 @@
                     ItemClick="OnTreeItemClick"
                     SelectionChanged="OnTreeSelectionChanged"
                     SelectionMode="Single">
+                    <ListView.ContextFlyout>
+                        <MenuFlyout x:Name="TreeContextMenu" Opening="OnTreeContextMenuOpening">
+                            <MenuFlyoutItem
+                                x:Name="MenuTerminal"
+                                Click="OnMenuTerminalClick"
+                                Text="在此处打开终端" />
+                            <MenuFlyoutItem
+                                x:Name="MenuDownload"
+                                Click="OnMenuDownloadClick"
+                                Text="下载到本地" />
+                        </MenuFlyout>
+                    </ListView.ContextFlyout>
                     <ListView.ItemContainerStyle>
                         <Style TargetType="ListViewItem">
                             <Setter Property="Padding" Value="0" />
