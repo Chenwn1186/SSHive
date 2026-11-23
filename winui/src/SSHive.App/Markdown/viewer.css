@@ -1,43 +1,53 @@
+/* SSHive Markdown 预览样式：自带明暗两套，优先于第三方 github.css（后者只提供代码高亮配色） */
 html, body {
   margin: 0;
   padding: 0;
-  background: transparent;
-  color: #24292f;
-  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
 }
 
-body.dark { color: #c9d1d9; }
+body.markdown-body.light {
+  background: #ffffff;
+  color: #24292f;
+}
+
+body.markdown-body.dark {
+  background: #1e1e1e;
+  color: #c9d1d9;
+}
 
 #content {
-  padding: 18px 22px 40px;
-  max-width: 980px;
+  padding: 18px 26px 48px;
+  max-width: 1100px;
   margin: 0 auto;
-  line-height: 1.65;
+  line-height: 1.7;
   font-size: 15px;
+  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   word-wrap: break-word;
 }
 
-#content h1, #content h2, #content h3, #content h4 {
-  margin-top: 1.4em;
-  margin-bottom: .5em;
+#content.markdown-body.light { background: #ffffff; color: #24292f; }
+#content.markdown-body.dark { background: #1e1e1e; color: #c9d1d9; }
+
+#content h1, #content h2, #content h3, #content h4, #content h5, #content h6 {
+  margin: 1.4em 0 .55em;
   font-weight: 600;
   line-height: 1.3;
 }
 
-#content h1 { font-size: 1.9em; border-bottom: 1px solid rgba(128,128,128,.25); padding-bottom: .3em; }
-#content h2 { font-size: 1.45em; border-bottom: 1px solid rgba(128,128,128,.18); padding-bottom: .25em; }
+#content h1 { font-size: 1.85em; border-bottom: 1px solid rgba(128,128,128,.28); padding-bottom: .3em; }
+#content h2 { font-size: 1.45em; border-bottom: 1px solid rgba(128,128,128,.20); padding-bottom: .25em; }
 #content h3 { font-size: 1.2em; }
+#content h4 { font-size: 1.05em; }
 
 #content p { margin: .7em 0; }
 
 #content a { color: #0969da; text-decoration: none; }
-body.dark #content a { color: #58a6ff; }
+#content.markdown-body.dark a { color: #58a6ff; }
 #content a:hover { text-decoration: underline; }
 
 #content code {
   font-family: Consolas, "Cascadia Mono", monospace;
   font-size: .9em;
-  background: rgba(128,128,128,.16);
+  background: rgba(128,128,128,.18);
   border-radius: 4px;
   padding: .12em .35em;
 }
@@ -47,33 +57,44 @@ body.dark #content a { color: #58a6ff; }
   border-radius: 8px;
   padding: 12px 14px;
   overflow-x: auto;
+  margin: 1em 0;
 }
 
-#content pre code { background: transparent; padding: 0; }
+#content.markdown-body.dark pre { background: #161b22; }
+#content pre code { background: transparent; padding: 0; font-size: .88em; }
 
 #content table {
   border-collapse: collapse;
   margin: 1em 0;
   display: block;
   overflow-x: auto;
+  max-width: 100%;
 }
 
 #content th, #content td {
   border: 1px solid rgba(128,128,128,.35);
-  padding: 6px 10px;
+  padding: 6px 12px;
 }
 
+#content.markdown-body.dark th, #content.markdown-body.dark td { border-color: #30363d; }
 #content th { background: rgba(128,128,128,.12); font-weight: 600; }
+#content.markdown-body.dark th { background: #161b22; }
 
 #content blockquote {
   margin: .8em 0;
   padding: .2em 1em;
-  color: rgba(128,128,128,.95);
+  color: #6e7781;
   border-left: 4px solid rgba(128,128,128,.4);
 }
+
+#content.markdown-body.dark blockquote { color: #8b949e; border-left-color: #3b434b; }
 
 #content img { max-width: 100%; }
 
 #content hr { border: none; border-top: 1px solid rgba(128,128,128,.3); margin: 1.6em 0; }
 
-.katex-display { overflow-x: auto; overflow-y: hidden; }
+#content ul, #content ol { padding-left: 1.6em; margin: .6em 0; }
+#content li { margin: .25em 0; }
+#content li > p { margin: .2em 0; }
+
+.katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }

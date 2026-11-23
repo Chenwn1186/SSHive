@@ -3,6 +3,9 @@
   'use strict';
 
   var content = document.getElementById('content');
+  var lightSheet = document.getElementById('hl-light');
+  var darkSheet = document.getElementById('hl-dark');
+
   var md = window.markdownit({
     html: true,
     linkify: true,
@@ -19,6 +22,16 @@
       return '';
     }
   });
+
+  function applyTheme(dark) {
+    document.body.classList.toggle('dark', dark);
+    document.body.classList.toggle('light', !dark);
+    content.classList.toggle('dark', dark);
+    content.classList.toggle('light', !dark);
+    if (lightSheet) { lightSheet.disabled = dark; }
+    if (darkSheet) { darkSheet.disabled = !dark; }
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+  }
 
   function render(text) {
     try {
@@ -45,10 +58,9 @@
       }
       if (!message || !message.t) { return; }
       if (message.t === 'md') { render(message.v); }
-      else if (message.t === 'theme') { document.body.className = message.v === 'dark' ? 'dark' : ''; }
+      else if (message.t === 'theme') { applyTheme(message.v === 'dark'); }
     });
 
-    // 外部链接交给系统浏览器
     content.addEventListener('click', function (event) {
       var anchor = event.target && event.target.closest ? event.target.closest('a') : null;
       if (anchor && anchor.href) {

@@ -35,7 +35,11 @@ param(
 
   [switch]$SkipBuild,
   [switch]$NoStart,
-  [switch]$SkipZip
+  [switch]$SkipZip,
+
+  # 默认框架依赖（44MB，需预装 .NET 10 桌面运行时 + Windows App Runtime 2.7）。
+  # 传 -SelfContained 产出零依赖绿色包（~182MB）。
+  [switch]$SelfContained
 )
 
 $ErrorActionPreference = 'Stop'
@@ -70,6 +74,19 @@ if ($target -like "$env:SystemRoot*") {
 # 运行时数据目录：部署时保留（网页登录态/缓存）
 $runtimeDirs = @('EBWebView', 'sshive.exe.WebView2', 'sshagent.exe.WebView2')
 
+# ---------------------------------------------------------------- 运行期检查（框架依赖）
+if (-not $SelfContained) {
+  $missing = @()
+  $dotnet10 = & $dotnet --list-runtimes 2>$null | Select-String 'Microsoft.WindowsDesktop.App 10\.'
+  if (-not $dotnet10) { $missing += '.NET 10 桌面运行时（https://dotnet.microsoft.com/download/dotnet/10.0）' }
+  if (-not (Get-AppxPackage *WindowsAppRuntime.2* -ErrorAction SilentlyContinue)) {
+    $missing += 'Windows App Runtime 2.7（https://aka.ms/windowsappsdk/2.7/latest/windowsappruntimeinstall-x64.exe）'
+  }
+  if ($missing.Count -gt 0) {
+    Write-Warning ('目标机器可能缺少：' + ($missing -join '；') + '。可加 -SelfContained 产出零依赖包。')
+  }
+}
+
 # ---------------------------------------------------------------- 结束旧进程
 $running = Get-Process -Name 'sshive' -ErrorAction SilentlyContinue |
   Where-Object { $_.Path -and $_.Path.StartsWith($target, [StringComparison]::OrdinalIgnoreCase) }
@@ -81,9 +98,15 @@ if ($running) {
 
 # ---------------------------------------------------------------- 构建
 if (-not $SkipBuild) {
-  Write-Host "==> dotnet publish ($Configuration, win-x64) ..."
-  & $dotnet publish (Join-Path $root 'src\SSHive.App\SSHive.App.csproj') `
-    -c $Configuration -r win-x64 --self-contained true -o $publish
+  Write-Host ("==> dotnet publish ({0}, win-x64, {1}) ..." -f $Configuration, $(if ($SelfContained) { '自包含' } else { '框架依赖' }))
+  $publishArgs = @(
+    'publish', (Join-Path $root 'src\SSHive.App\SSHive.App.csproj'),
+    '-c', $Configuration, '-r', 'win-x64', '-o', $publish
+  )
+  if ($SelfContained) {
+    $publishArgs += @('-p:SelfContained=true', '-p:WindowsAppSDKSelfContained=true')
+  }
+  & $dotnet @publishArgs
   if ($LASTEXITCODE -ne 0) {
     Write-Error '构建失败，已中止部署（未覆盖目标目录）'
     exit 1

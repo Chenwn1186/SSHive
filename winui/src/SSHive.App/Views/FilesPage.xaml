@@ -2,83 +2,173 @@
     x:Class="SSHive.App.Views.FilesPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
+        <!-- 工具栏：服务器 + 图标按钮 -->
         <Border
             Padding="12,6"
             Background="{ThemeResource LayerFillColorDefaultBrush}"
             BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
             BorderThickness="0,0,0,1">
-            <StackPanel Orientation="Horizontal" Spacing="6">
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
                 <ComboBox
                     x:Name="ServerCombo"
-                    MinWidth="220"
+                    MinWidth="210"
                     AutomationProperties.AutomationId="FileServerCombo"
                     SelectionChanged="OnServerChanged" />
+
+                <StackPanel
+                    Grid.Column="1"
+                    Orientation="Horizontal"
+                    Spacing="2"
+                    VerticalAlignment="Center">
+                    <Button x:Name="RefreshButton" AutomationProperties.AutomationId="FileRefreshButton" Click="OnRefreshClick" ToolTipService.ToolTip="刷新">
+                        <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                    </Button>
+                    <Button x:Name="MkdirButton" AutomationProperties.AutomationId="FileMkdirButton" Click="OnMkdirClick" ToolTipService.ToolTip="新建文件夹">
+                        <FontIcon FontSize="14" Glyph="&#xE8F4;" />
+                    </Button>
+                    <Button x:Name="DownloadButton" AutomationProperties.AutomationId="FileDownloadButton" Click="OnDownloadClick" ToolTipService.ToolTip="下载">
+                        <FontIcon FontSize="14" Glyph="&#xE896;" />
+                    </Button>
+                    <Button x:Name="RenameButton" AutomationProperties.AutomationId="FileRenameButton" Click="OnRenameClick" ToolTipService.ToolTip="重命名">
+                        <FontIcon FontSize="14" Glyph="&#xE8AC;" />
+                    </Button>
+                    <Button x:Name="DeleteButton" AutomationProperties.AutomationId="FileDeleteButton" Click="OnDeleteClick" ToolTipService.ToolTip="删除">
+                        <FontIcon FontSize="14" Glyph="&#xE74D;" />
+                    </Button>
+                    <Button x:Name="PropsButton" AutomationProperties.AutomationId="FilePropsButton" Click="OnPropsClick" ToolTipService.ToolTip="属性">
+                        <FontIcon FontSize="14" Glyph="&#xE946;" />
+                    </Button>
+                    <Button x:Name="TerminalButton" AutomationProperties.AutomationId="FileTerminalButton" Click="OnTerminalClick" ToolTipService.ToolTip="在此打开终端">
+                        <FontIcon FontSize="14" Glyph="&#xE756;" />
+                    </Button>
+                </StackPanel>
+
                 <TextBlock
-                    x:Name="PathText"
+                    x:Name="StatusText"
+                    Grid.Column="2"
                     VerticalAlignment="Center"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                    TextTrimming="CharacterEllipsis"
-                    MaxWidth="320" />
-                <Button
-                    x:Name="RefreshButton"
-                    AutomationProperties.AutomationId="FileRefreshButton"
-                    Click="OnRefreshClick"
-                    Content="刷新" />
-                <Button
-                    x:Name="MkdirButton"
-                    AutomationProperties.AutomationId="FileMkdirButton"
-                    Click="OnMkdirClick"
-                    Content="新建文件夹" />
-                <Button
-                    x:Name="DownloadButton"
-                    AutomationProperties.AutomationId="FileDownloadButton"
-                    Click="OnDownloadClick"
-                    Content="下载" />
-                <Button
-                    x:Name="RenameButton"
-                    AutomationProperties.AutomationId="FileRenameButton"
-                    Click="OnRenameClick"
-                    Content="重命名" />
-                <Button
-                    x:Name="DeleteButton"
-                    AutomationProperties.AutomationId="FileDeleteButton"
-                    Click="OnDeleteClick"
-                    Content="删除" />
-                <Button
-                    x:Name="PropsButton"
-                    AutomationProperties.AutomationId="FilePropsButton"
-                    Click="OnPropsClick"
-                    Content="属性" />
-                <Button
-                    x:Name="TerminalButton"
-                    AutomationProperties.AutomationId="FileTerminalButton"
-                    Click="OnTerminalClick"
-                    Content="在此打开终端" />
-            </StackPanel>
+                    Style="{StaticResource CaptionTextBlockStyle}" />
+            </Grid>
         </Border>
 
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="340" />
-                <ColumnDefinition Width="1" />
+                <ColumnDefinition x:Name="ExplorerColumn" Width="300" MinWidth="220" MaxWidth="640" />
+                <ColumnDefinition Width="5" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <TreeView
-                x:Name="Tree"
-                Grid.Column="0"
-                SelectionMode="Single" />
+            <!-- 左：资源管理器（VS Code 风格树） -->
+            <Grid Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
 
-            <Border Grid.Column="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                <Border
+                    Padding="12,8"
+                    Background="{ThemeResource LayerFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                    BorderThickness="0,0,0,1">
+                    <Grid>
+                        <TextBlock
+                            VerticalAlignment="Center"
+                            FontSize="11"
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="资源管理器" />
+                        <Button
+                            x:Name="CollapseButton"
+                            HorizontalAlignment="Right"
+                            Padding="4"
+                            AutomationProperties.AutomationId="FileCollapseButton"
+                            Click="OnCollapseClick"
+                            ToolTipService.ToolTip="全部折叠">
+                            <FontIcon FontSize="12" Glyph="&#xE8A4;" />
+                        </Button>
+                    </Grid>
+                </Border>
 
+                <ListView
+                    x:Name="TreeList"
+                    Grid.Row="1"
+                    AutomationProperties.AutomationId="FileTree"
+                    IsItemClickEnabled="True"
+                    ItemClick="OnTreeItemClick"
+                    SelectionChanged="OnTreeSelectionChanged"
+                    SelectionMode="Single">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="MinHeight" Value="26" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Height="26" Padding="{Binding Indent}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="18" />
+                                    <ColumnDefinition Width="20" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Button
+                                    Width="18"
+                                    Height="18"
+                                    Padding="0"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Click="OnChevronClick"
+                                    Tag="{Binding}"
+                                    Visibility="{Binding ChevronVisibility}">
+                                    <FontIcon FontSize="9" Glyph="{Binding ChevronGlyph}" />
+                                </Button>
+
+                                <FontIcon
+                                    Grid.Column="1"
+                                    FontSize="14"
+                                    Glyph="{Binding Glyph}"
+                                    Foreground="{Binding IconBrush}" />
+
+                                <TextBlock
+                                    Grid.Column="2"
+                                    Margin="4,0,6,0"
+                                    VerticalAlignment="Center"
+                                    FontSize="13"
+                                    Text="{Binding Name}"
+                                    TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+
+            <Thumb
+                x:Name="Splitter"
+                Grid.Column="1"
+                AutomationProperties.AutomationId="FileSplitter"
+                Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                DragDelta="OnSplitterDragDelta" />
+
+            <!-- 右：标签 + 面包屑 + 预览 -->
             <Grid Grid.Column="2">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
@@ -93,17 +183,36 @@
                         HorizontalScrollBarVisibility="Auto"
                         HorizontalScrollMode="Enabled"
                         VerticalScrollMode="Disabled">
-                        <StackPanel x:Name="TabStrip" Orientation="Horizontal" Spacing="4" />
+                        <StackPanel x:Name="TabStrip" Orientation="Horizontal" Spacing="2" />
                     </ScrollViewer>
                 </Border>
 
-                <Grid x:Name="PreviewArea" Grid.Row="1">
-                    <TextBlock
+                <Border
+                    Grid.Row="1"
+                    Padding="10,2"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                    BorderThickness="0,0,0,1">
+                    <BreadcrumbBar
+                        x:Name="Breadcrumb"
+                        AutomationProperties.AutomationId="FileBreadcrumb"
+                        ItemClicked="OnBreadcrumbClicked" />
+                </Border>
+
+                <Grid x:Name="PreviewArea" Grid.Row="2">
+                    <StackPanel
                         x:Name="EmptyHint"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Center"
-                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                        Text="选择左侧文件预览" />
+                        Spacing="8">
+                        <FontIcon
+                            HorizontalAlignment="Center"
+                            FontSize="36"
+                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                            Glyph="&#xE8B7;" />
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Text="在左侧选择文件预览" />
+                    </StackPanel>
                 </Grid>
             </Grid>
         </Grid>

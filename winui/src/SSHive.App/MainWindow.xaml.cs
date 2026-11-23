@@ -38,6 +38,7 @@ public sealed partial class MainWindow : Window
         SystemBackdrop = new MicaBackdrop();
 
         ConfigureWindow();
+        ApplyIcon();
         UpdateStatus();
 
         Nav.SelectionChanged += OnNavSelectionChanged;
@@ -54,6 +55,25 @@ public sealed partial class MainWindow : Window
             .FirstOrDefault(item => item.Tag is string tag && string.Equals(tag, startTag, StringComparison.Ordinal));
         Nav.SelectedItem = startItem ?? Nav.MenuItems[0];
         ShowPage(startItem?.Tag as string ?? "servers");
+    }
+
+    private void ApplyIcon()
+    {
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
+        if (!File.Exists(iconPath))
+        {
+            return;
+        }
+
+        AppWindow.SetIcon(iconPath);
+        try
+        {
+            TitleIcon.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(iconPath));
+        }
+        catch
+        {
+            // 图标只是装饰，失败不影响功能
+        }
     }
 
     private void ConfigureWindow()

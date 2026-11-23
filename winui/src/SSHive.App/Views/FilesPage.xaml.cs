@@ -1,8 +1,11 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using Microsoft.UI;
 using Windows.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using SSHive.App.Services;
@@ -10,18 +13,64 @@ using SSHive.App.Views.Preview;
 using SSHive.Core.Files;
 using SSHive.Core.Logging;
 using SSHive.Core.Models;
-using SSHive.Core.Ssh;
 using SSHive.Core.Text;
 
 namespace SSHive.App.Views;
 
-/// <summary>文件页：SFTP 目录树 + 预览标签 + 下载/新建/重命名/删除/属性/在此打开终端。</summary>
+/// <summary>资源管理器树里的一行（供 ListView 绑定）。</summary>
+public sealed class FileTreeRow : INotifyPropertyChanged
+{
+    private string _chevronGlyph = "\uE76C";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public string Name { get; set; } = string.Empty;
+
+    public string Path { get; set; } = string.Empty;
+
+    public bool IsDirectory { get; set; }
+
+    public int Depth { get; set; }
+
+    public string Glyph { get; set; } = "\uE7C3";
+
+    public Brush IconBrush { get; set; } = new SolidColorBrush(Colors.Gray);
+
+    public Thickness Indent { get; set; }
+
+    public Visibility ChevronVisibility { get; set; } = Visibility.Collapsed;
+
+    public string ChevronGlyph
+    {
+        get => _chevronGlyph;
+        set
+        {
+            if (_chevronGlyph == value)
+            {
+                return;
+            }
+
+            _chevronGlyph = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ChevronGlyph)));
+        }
+    }
+
+    // ListViewItem 的无障碍名称默认取 ToString()：用文件名而不是类型名
+    public override string ToString() => Name;
+}
+
+/// <summary>
+/// 文件页：VS Code 风格的资源管理器（增量插入/删除行，展开不重建、不丢滚动位置）+ 可拖拽分栏 +
+/// 面包屑 + 预览标签。
+/// </summary>
 public sealed partial class FilesPage : UserControl
 {
     private const int TextPreviewLimit = 2 * 1024 * 1024;
     private const int ImagePreviewLimit = 32 * 1024 * 1024;
+    private const double MinExplorerWidth = 220;
+    private const double MaxExplorerWidth = 640;
 
-    private sealed class NodeInfo
+    private sealed class Node
     {
         public required string Path { get; init; }
 
@@ -29,7 +78,17 @@ public sealed partial class FilesPage : UserControl
 
         public bool IsDirectory { get; init; }
 
-        public long Size { get; init; }
+        public int Depth { get; init; }
+
+        public bool Expanded { get; set; }
+
+        public bool Loaded { get; set; }
+
+        public bool Loading { get; set; }
+
+        public List<Node> Children { get; } = new();
+
+        public Node? Parent { get; init; }
     }
 
     private sealed class PreviewTab
@@ -41,20 +100,25 @@ public sealed partial class FilesPage : UserControl
         public required UIElement Content { get; init; }
     }
 
-    private readonly Dictionary<TreeViewNode, NodeInfo> _nodes = new();
+    private readonly ObservableCollection<FileTreeRow> _rows = new();
+    private readonly Dictionary<string, FileTreeRow> _rowByPath = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Node> _nodesByPath = new(StringComparer.Ordinal);
     private readonly List<PreviewTab> _tabs = new();
+
     private SftpBrowser? _browser;
+    private Node? _root;
     private string _serverId = string.Empty;
     private string _builtServerId = string.Empty;
-    private int _activeTab = -1;
     private string? _pendingServerId;
+    private string? _selectedPath;
+    private int _activeTab = -1;
+    private bool _suppressSelection;
+    private bool _startupFileOpened;
 
     public FilesPage()
     {
         InitializeComponent();
-        Tree.Expanding += OnTreeExpanding;
-        Tree.ItemInvoked += OnTreeItemInvoked;
-        Tree.SelectionChanged += OnTreeSelectionChanged;
+        TreeList.ItemsSource = _rows;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -68,32 +132,31 @@ public sealed partial class FilesPage : UserControl
 
         BuildServerList();
 
-        if (ServerCombo.Items.Count > 0)
+        if (ServerCombo.Items.Count == 0)
         {
-            var index = 0;
-            var wanted = _pendingServerId ?? AppState.Instance.Preferences.ActiveServerId;
-            if (!string.IsNullOrEmpty(wanted))
-            {
-                var servers = AppState.Instance.Servers.ToList();
-                var found = servers.FindIndex(s => s.Id == wanted);
-                if (found >= 0)
-                {
-                    index = found;
-                }
-            }
+            StatusText.Text = "没有服务器";
+            return;
+        }
 
-            if (ServerCombo.SelectedIndex != index)
+        var servers = AppState.Instance.Servers.ToList();
+        var wanted = _pendingServerId ?? AppState.Instance.Preferences.ActiveServerId;
+        var index = 0;
+        if (!string.IsNullOrEmpty(wanted))
+        {
+            var found = servers.FindIndex(s => s.Id == wanted);
+            if (found >= 0)
             {
-                ServerCombo.SelectedIndex = index;
-            }
-            else if (_browser is null)
-            {
-                SelectServer((ServerCombo.SelectedItem as ServerConfig)?.Id);
+                index = found;
             }
         }
-        else
+
+        if (ServerCombo.SelectedIndex != index)
         {
-            ShowTreeHint("还没有服务器，请先在「服务器」页添加");
+            ServerCombo.SelectedIndex = index;
+        }
+        else if (_browser is null)
+        {
+            SelectServer(servers[index].Id);
         }
     }
 
@@ -106,7 +169,6 @@ public sealed partial class FilesPage : UserControl
     private void OnFileServerRequested(string serverId)
     {
         _pendingServerId = serverId;
-
         if (!DispatcherQueue.HasThreadAccess)
         {
             DispatcherQueue.TryEnqueue(() => OnFileServerRequested(serverId));
@@ -129,20 +191,15 @@ public sealed partial class FilesPage : UserControl
             return;
         }
 
-        // 只在服务器列表数量变化时重建下拉，避免连接状态刷新导致选择被重置
         if (ServerCombo.Items.Count != AppState.Instance.Servers.Count)
         {
             BuildServerList();
         }
 
-        // 启动时文件页可能先于自动连接就绪：连接成功后补建目录树
-        if (_browser is null && !string.IsNullOrEmpty(_serverId))
+        if (_browser is null && !string.IsNullOrEmpty(_serverId) &&
+            AppState.Instance.SessionOf(_serverId)?.IsConnected == true)
         {
-            var ssh = AppState.Instance.SessionOf(_serverId);
-            if (ssh?.IsConnected == true)
-            {
-                SelectServer(_serverId);
-            }
+            SelectServer(_serverId);
         }
     }
 
@@ -151,7 +208,10 @@ public sealed partial class FilesPage : UserControl
         var servers = AppState.Instance.Servers.ToList();
         ServerCombo.ItemsSource = servers;
         ServerCombo.DisplayMemberPath = nameof(ServerConfig.DisplayName);
-        ServerCombo.SelectedIndex = servers.Count > 0 ? Math.Min(ServerCombo.SelectedIndex < 0 ? 0 : ServerCombo.SelectedIndex, servers.Count - 1) : -1;
+        if (servers.Count > 0 && ServerCombo.SelectedIndex < 0)
+        {
+            ServerCombo.SelectedIndex = 0;
+        }
     }
 
     private void OnServerChanged(object sender, SelectionChangedEventArgs e)
@@ -162,9 +222,20 @@ public sealed partial class FilesPage : UserControl
         }
     }
 
-    private void SelectServer(string? serverId)
+    private void OnSplitterDragDelta(object sender, DragDeltaEventArgs e)
+    {
+        var width = Math.Clamp(ExplorerColumn.ActualWidth + e.HorizontalChange, MinExplorerWidth, MaxExplorerWidth);
+        ExplorerColumn.Width = new GridLength(width);
+    }
+
+    private void SelectServer(string serverId)
     {
         if (string.IsNullOrEmpty(serverId))
+        {
+            return;
+        }
+
+        if (string.Equals(serverId, _builtServerId, StringComparison.Ordinal) && _browser is not null)
         {
             return;
         }
@@ -172,253 +243,413 @@ public sealed partial class FilesPage : UserControl
         _serverId = serverId;
         AppState.Instance.Preferences.ActiveServerId = serverId;
 
-        // 同一台服务器且已经建过树就不重建（OnLoaded/SelectionChanged/连接事件会重复触发）
-        if (string.Equals(serverId, _builtServerId, StringComparison.Ordinal) &&
-            _browser is not null &&
-            Tree.RootNodes.Count > 0)
-        {
-            return;
-        }
-
         var ssh = AppState.Instance.SessionOf(serverId);
         if (ssh is null || !ssh.IsConnected)
         {
             _browser = null;
-            ShowTreeHint("服务器未连接，请先在「服务器」页连接");
-            PathText.Text = string.Empty;
+            _builtServerId = string.Empty;
+            _root = null;
+            _nodesByPath.Clear();
+            _rowByPath.Clear();
+            _rows.Clear();
+            StatusText.Text = "服务器未连接";
             return;
         }
 
         _browser = new SftpBrowser(ssh);
         _builtServerId = serverId;
-        BuildTree();
+        _root = new Node { Path = "/", Name = "/", IsDirectory = true, Depth = 0, Expanded = true };
+        _nodesByPath.Clear();
+        _rowByPath.Clear();
+        _rows.Clear();
+        _nodesByPath["/"] = _root;
+        _ = LoadChildrenAsync(_root, expand: true);
     }
 
-    private void ShowTreeHint(string text)
-    {
-        Tree.RootNodes.Clear();
-        _nodes.Clear();
-        var node = new TreeViewNode { Content = text };
-        Tree.RootNodes.Add(node);
-    }
+    // ---------------------------------------------------------------------
+    // 树（增量更新）
+    // ---------------------------------------------------------------------
 
-    private void BuildTree()
+    private async Task LoadChildrenAsync(Node node, bool expand)
     {
-        Tree.RootNodes.Clear();
-        _nodes.Clear();
-
-        if (_browser is null)
+        if (_browser is null || node.Loaded || node.Loading)
         {
+            if (expand && node.Loaded)
+            {
+                Expand(node);
+            }
+
             return;
         }
 
-        var root = new TreeViewNode
-        {
-            Content = "根目录 /",
-            HasUnrealizedChildren = true,
-        };
-        _nodes[root] = new NodeInfo { Path = "/", Name = "/", IsDirectory = true };
-        Tree.RootNodes.Add(root);
-
-        // 先加载子项再用 TreeView.Expand 展开：IsExpanded=true 在节点刚加入时会被忽略
-        _ = LoadAndExpandAsync(root, "/");
-    }
-
-    private async void OnTreeExpanding(TreeView sender, TreeViewExpandingEventArgs args)
-    {
-        var node = args.Node;
-        var info = _nodes.GetValueOrDefault(node);
-        LogBus.Instance.Debug("Files", $"展开事件：{info?.Path ?? "(未知节点)"} children={node.Children.Count}");
-        if (info is null || !info.IsDirectory || node.Children.Count > 0 || _browser is null)
-        {
-            return;
-        }
-
+        node.Loading = true;
+        StatusText.Text = "加载中…";
         try
         {
-            await LoadChildrenSafeAsync(node, info.Path);
+            var entries = await _browser.ListAsync(node.Path);
 
-            // 子项就绪后再确认一次展开状态：加载期间 TreeView 可能把"暂时没有子项"的节点收回
-            if (DispatcherQueue.HasThreadAccess)
+            await RunOnUiAsync(() =>
             {
-                node.IsExpanded = true;
-                Tree.Expand(node);
-            }
-            else
-            {
-                DispatcherQueue.TryEnqueue(() =>
+                node.Children.Clear();
+                foreach (var entry in entries)
                 {
-                    node.IsExpanded = true;
-                    Tree.Expand(node);
-                });
-            }
-        }
-        catch (Exception ex)
-        {
-            LogBus.Instance.Error("Files", $"展开目录失败 {info.Path}: {ex.Message}");
-        }
-    }
-
-    private async Task LoadAndExpandAsync(TreeViewNode node, string path)
-    {
-        await LoadChildrenSafeAsync(node, path);
-        if (DispatcherQueue.HasThreadAccess)
-        {
-            Tree.Expand(node);
-        }
-        else
-        {
-            DispatcherQueue.TryEnqueue(() => Tree.Expand(node));
-        }
-    }
-
-    private async Task LoadChildrenSafeAsync(TreeViewNode parent, string path)
-    {
-        try
-        {
-            await LoadChildrenAsync(parent, path);
-        }
-        catch (Exception ex)
-        {
-            LogBus.Instance.Error("Files", $"加载目录失败 {path}: {ex}");
-            parent.HasUnrealizedChildren = false;
-            parent.Children.Add(new TreeViewNode { Content = "（加载失败）" });
-        }
-    }
-
-    private readonly HashSet<TreeViewNode> _loadingNodes = new();
-
-    private async Task LoadChildrenAsync(TreeViewNode parent, string path)
-    {
-        if (_browser is null || !_loadingNodes.Add(parent))
-        {
-            return;
-        }
-
-        try
-        {
-            // Core 里 ConfigureAwait(false)：回到 UI 线程再改 TreeView，否则会抛跨线程异常
-            var entries = await _browser.ListAsync(path);
-
-            if (DispatcherQueue.HasThreadAccess)
-            {
-                ApplyChildren(parent, entries);
-                return;
-            }
-
-            var completion = new TaskCompletionSource();
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                try
-                {
-                    ApplyChildren(parent, entries);
+                    var child = new Node
+                    {
+                        Path = entry.FullPath,
+                        Name = entry.Name,
+                        IsDirectory = entry.IsDirectory,
+                        Depth = node.Depth + 1,
+                        Parent = node,
+                    };
+                    node.Children.Add(child);
+                    _nodesByPath[child.Path] = child;
                 }
-                catch (Exception ex)
+
+                node.Loaded = true;
+                node.Expanded = true;
+                if (_rowByPath.TryGetValue(node.Path, out var row))
                 {
-                    LogBus.Instance.Error("Files", $"填充目录失败 {path}: {ex}");
+                    row.ChevronGlyph = "\uE70D";
                 }
-                finally
+                else
                 {
-                    completion.SetResult();
+                    _rows.Add(CreateRow(node));
+                }
+
+                InsertChildRows(node);
+                StatusText.Text = $"{entries.Count} 项";
+
+                if (node == _root && !_startupFileOpened)
+                {
+                    _startupFileOpened = true;
+                    _ = TryOpenStartupFileAsync();
                 }
             });
-            await completion.Task;
+        }
+        catch (Exception ex)
+        {
+            LogBus.Instance.Error("Files", $"读取目录失败 {node.Path}: {ex.Message}");
+            await RunOnUiAsync(() => StatusText.Text = $"读取失败：{ex.Message}");
         }
         finally
         {
-            _loadingNodes.Remove(parent);
+            node.Loading = false;
         }
     }
 
-    private void ApplyChildren(TreeViewNode parent, IReadOnlyList<RemoteEntry> entries)
+    private FileTreeRow CreateRow(Node node)
     {
-        parent.Children.Clear();
-        foreach (var entry in entries)
+        var (glyph, color) = IconFor(node.Name, node.IsDirectory);
+        var row = new FileTreeRow
         {
-            var node = new TreeViewNode
-            {
-                Content = entry.Name,
-                HasUnrealizedChildren = entry.IsDirectory,
-            };
-            _nodes[node] = new NodeInfo
-            {
-                Path = entry.FullPath,
-                Name = entry.Name,
-                IsDirectory = entry.IsDirectory,
-                Size = entry.Length,
-            };
-            parent.Children.Add(node);
-        }
-
-        parent.HasUnrealizedChildren = false;
-        LogBus.Instance.Debug("Files", $"已填充 {entries.Count} 项（父节点子项 {parent.Children.Count}）");
-        if (entries.Count == 0)
-        {
-            parent.Children.Add(new TreeViewNode { Content = "（空目录）" });
-        }
+            Name = node.Name,
+            Path = node.Path,
+            IsDirectory = node.IsDirectory,
+            Depth = node.Depth,
+            Glyph = glyph,
+            IconBrush = new SolidColorBrush(color),
+            Indent = new Thickness(6 + node.Depth * 14, 0, 0, 0),
+            ChevronGlyph = node.Expanded ? "\uE70D" : "\uE76C",
+            ChevronVisibility = node.IsDirectory ? Visibility.Visible : Visibility.Collapsed,
+        };
+        _rowByPath[node.Path] = row;
+        return row;
     }
 
-    private async void OnTreeItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
+    private int IndexOfRow(string path) =>
+        _rowByPath.TryGetValue(path, out var row) ? _rows.IndexOf(row) : -1;
+
+    private void InsertChildRows(Node node)
     {
-        if (args.InvokedItem is not TreeViewNode node || !_nodes.TryGetValue(node, out var info))
+        var parentIndex = IndexOfRow(node.Path);
+        if (parentIndex < 0 || !node.Expanded)
         {
             return;
         }
 
-        PathText.Text = info.Path;
-
-        if (info.IsDirectory)
+        var insertAt = parentIndex + 1;
+        foreach (var child in node.Children)
         {
-            node.IsExpanded = !node.IsExpanded;
+            if (insertAt < _rows.Count && _rowByPath.TryGetValue(child.Path, out var existing))
+            {
+                var existingIndex = _rows.IndexOf(existing);
+                if (existingIndex >= 0)
+                {
+                    insertAt = existingIndex + 1;
+                    continue;
+                }
+            }
+
+            _rows.Insert(insertAt++, CreateRow(child));
+            if (child.Expanded && child.Children.Count > 0)
+            {
+                InsertChildRows(child);
+                insertAt = IndexOfRow(child.Path) + 1;
+                foreach (var grandChild in child.Children)
+                {
+                    if (_rowByPath.ContainsKey(grandChild.Path))
+                    {
+                        insertAt = Math.Max(insertAt, IndexOfRow(grandChild.Path) + 1);
+                    }
+                }
+            }
+        }
+    }
+
+    private void RemoveChildRows(Node node)
+    {
+        var parentIndex = IndexOfRow(node.Path);
+        if (parentIndex < 0)
+        {
             return;
         }
 
-        await OpenPreviewAsync(info);
-    }
-
-    private async void OnTreeSelectionChanged(TreeView sender, TreeViewSelectionChangedEventArgs args)
-    {
-        UpdatePathText();
-
-        // 与 Flutter 版一致：点选文件即打开预览（目录只更新路径）
-        if (SelectedInfo is { IsDirectory: false } info)
+        var removeAt = parentIndex + 1;
+        while (removeAt < _rows.Count && _rows[removeAt].Depth > node.Depth)
         {
-            await OpenPreviewAsync(info);
+            _rowByPath.Remove(_rows[removeAt].Path);
+            _rows.RemoveAt(removeAt);
         }
     }
 
-    private void UpdatePathText()
+    private void Expand(Node node)
     {
-        if (Tree.SelectedNode is { } node && _nodes.TryGetValue(node, out var info))
+        if (node.Expanded)
         {
-            PathText.Text = info.Path;
+            return;
+        }
+
+        node.Expanded = true;
+        if (_rowByPath.TryGetValue(node.Path, out var row))
+        {
+            row.ChevronGlyph = "\uE70D";
+        }
+
+        InsertChildRows(node);
+    }
+
+    private void Collapse(Node node)
+    {
+        if (!node.Expanded)
+        {
+            return;
+        }
+
+        node.Expanded = false;
+        if (_rowByPath.TryGetValue(node.Path, out var row))
+        {
+            row.ChevronGlyph = "\uE76C";
+        }
+
+        RemoveChildRows(node);
+    }
+
+    private void OnChevronClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: FileTreeRow row })
+        {
+            _ = ToggleAsync(row.Path);
         }
     }
 
-    private NodeInfo? SelectedInfo =>
-        Tree.SelectedNode is { } node ? _nodes.GetValueOrDefault(node) : null;
+    private async void OnTreeItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not FileTreeRow row)
+        {
+            return;
+        }
 
-    private async Task OpenPreviewAsync(NodeInfo info)
+        _selectedPath = row.Path;
+        if (row.IsDirectory)
+        {
+            await ToggleAsync(row.Path);
+        }
+        else
+        {
+            await OpenPreviewAsync(row.Path, row.Name);
+        }
+    }
+
+    private async Task ToggleAsync(string path)
+    {
+        if (!_nodesByPath.TryGetValue(path, out var node) || !node.IsDirectory)
+        {
+            return;
+        }
+
+        if (!node.Loaded)
+        {
+            await LoadChildrenAsync(node, expand: true);
+            return;
+        }
+
+        if (node.Expanded)
+        {
+            Collapse(node);
+        }
+        else
+        {
+            Expand(node);
+        }
+    }
+
+    private void OnTreeSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressSelection || TreeList.SelectedItem is not FileTreeRow row)
+        {
+            return;
+        }
+
+        _selectedPath = row.Path;
+        UpdateBreadcrumb(row.Path);
+    }
+
+    private void OnCollapseClick(object sender, RoutedEventArgs e)
+    {
+        CollapseAll(_root);
+        StatusText.Text = "已折叠";
+    }
+
+    private void CollapseAll(Node? node)
+    {
+        if (node is null)
+        {
+            return;
+        }
+
+        foreach (var child in node.Children)
+        {
+            if (child.IsDirectory && child.Expanded)
+            {
+                Collapse(child);
+            }
+
+            CollapseAll(child);
+        }
+    }
+
+    private void UpdateBreadcrumb(string path)
+    {
+        var segments = new List<string> { "/" };
+        foreach (var part in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            segments.Add(part);
+        }
+
+        Breadcrumb.ItemsSource = segments;
+    }
+
+    private async void OnBreadcrumbClicked(BreadcrumbBar sender, BreadcrumbBarItemClickedEventArgs args)
+    {
+        var segments = Breadcrumb.ItemsSource as List<string>;
+        if (segments is null || args.Index < 0)
+        {
+            return;
+        }
+
+        var target = args.Index == 0 ? "/" : "/" + string.Join('/', segments.Skip(1).Take(args.Index));
+        await NavigateToAsync(target);
+    }
+
+    private async Task NavigateToAsync(string path)
+    {
+        if (_nodesByPath.TryGetValue(path, out var node))
+        {
+            await LoadChildrenAsync(node, expand: true);
+            SelectPath(path);
+            return;
+        }
+
+        if (_root is null)
+        {
+            return;
+        }
+
+        var current = _root;
+        foreach (var part in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            await LoadChildrenAsync(current, expand: true);
+            var next = current.Children.FirstOrDefault(c =>
+                c.IsDirectory && string.Equals(c.Name, part, StringComparison.Ordinal));
+            if (next is null)
+            {
+                return;
+            }
+
+            current = next;
+        }
+
+        await LoadChildrenAsync(current, expand: true);
+        SelectPath(current.Path);
+    }
+
+    private void SelectPath(string path)
+    {
+        if (!_rowByPath.TryGetValue(path, out var row))
+        {
+            return;
+        }
+
+        _suppressSelection = true;
+        try
+        {
+            TreeList.SelectedItem = row;
+            TreeList.ScrollIntoView(row);
+        }
+        finally
+        {
+            _suppressSelection = false;
+        }
+
+        _selectedPath = path;
+        UpdateBreadcrumb(path);
+    }
+
+    /// <summary>调试/验收用：SSHIVE_OPEN_FILE=远端路径 启动后直接打开该文件。</summary>
+    private async Task TryOpenStartupFileAsync()
+    {
+        var path = Environment.GetEnvironmentVariable("SSHIVE_OPEN_FILE");
+        if (string.IsNullOrEmpty(path) || _browser is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await NavigateToAsync(SftpBrowser.ParentOf(path));
+            await OpenPreviewAsync(path, SftpBrowser.NameOf(path));
+        }
+        catch (Exception ex)
+        {
+            LogBus.Instance.Warn("Files", $"打开启动文件失败：{ex.Message}");
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // 预览
+    // ---------------------------------------------------------------------
+
+    private async Task OpenPreviewAsync(string path, string name)
     {
         if (_browser is null)
         {
             return;
         }
 
-        var existing = _tabs.FindIndex(t => string.Equals(t.Path, info.Path, StringComparison.Ordinal));
+        var existing = _tabs.FindIndex(t => string.Equals(t.Path, path, StringComparison.Ordinal));
         if (existing >= 0)
         {
             ActivateTab(existing);
             return;
         }
 
-        var extension = Path.GetExtension(info.Name).ToLowerInvariant();
+        var extension = Path.GetExtension(name).ToLowerInvariant();
         try
         {
-            UIElement content;
+            FrameworkElement content;
             if (extension is ".md" or ".markdown")
             {
-                var (bytes, truncated) = await _browser.ReadAsync(info.Path, TextPreviewLimit);
+                var (bytes, truncated) = await _browser.ReadAsync(path, TextPreviewLimit);
                 var text = TextDecoder.Decode(bytes) + (truncated ? "\n\n…（文件过大，已截断）" : string.Empty);
                 var viewer = new MarkdownViewer();
                 await viewer.LoadAsync(text, IsDarkTheme());
@@ -426,7 +657,7 @@ public sealed partial class FilesPage : UserControl
             }
             else if (IsImage(extension))
             {
-                var (bytes, _) = await _browser.ReadAsync(info.Path, ImagePreviewLimit);
+                var (bytes, _) = await _browser.ReadAsync(path, ImagePreviewLimit);
                 var bitmap = new BitmapImage();
                 using (var stream = new MemoryStream(bytes))
                 {
@@ -446,7 +677,7 @@ public sealed partial class FilesPage : UserControl
             }
             else
             {
-                var (bytes, truncated) = await _browser.ReadAsync(info.Path, TextPreviewLimit);
+                var (bytes, truncated) = await _browser.ReadAsync(path, TextPreviewLimit);
                 var text = TextDecoder.Decode(bytes);
                 if (text.Contains('\0'))
                 {
@@ -459,35 +690,39 @@ public sealed partial class FilesPage : UserControl
                 }
                 else
                 {
-                    var box = new TextBox
+                    var note = truncated ? Environment.NewLine + Environment.NewLine + "…（文件过大，已截断）" : string.Empty;
+                    if (CodeViewer.IsSupported(extension))
                     {
-                        Text = text + (truncated ? "\n\n…（文件过大，已截断）" : string.Empty),
-                        IsReadOnly = true,
-                        AcceptsReturn = true,
-                        TextWrapping = TextWrapping.NoWrap,
-                        FontFamily = new FontFamily("Cascadia Mono,Consolas"),
-                        FontSize = 12.5,
-                        BorderThickness = new Thickness(0),
-                    };
-                    ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
-                    ScrollViewer.SetHorizontalScrollBarVisibility(box, ScrollBarVisibility.Auto);
-                    AutomationProperties.SetAutomationId(box, "FilePreviewText");
-                    content = box;
+                        var code = new CodeViewer();
+                        await code.LoadAsync(text + note, extension, IsDarkTheme());
+                        AutomationProperties.SetAutomationId(code, "FilePreviewCode");
+                        content = code;
+                    }
+                    else
+                    {
+                        var viewer = new TextViewer();
+                        viewer.SetText(text + note);
+                        AutomationProperties.SetAutomationId(viewer, "FilePreviewText");
+                        content = viewer;
+                    }
                 }
             }
 
+            content.HorizontalAlignment = HorizontalAlignment.Stretch;
+            content.VerticalAlignment = VerticalAlignment.Stretch;
             content.Visibility = Visibility.Collapsed;
             PreviewArea.Children.Add(content);
-            _tabs.Add(new PreviewTab { Path = info.Path, Title = info.Name, Content = content });
+            _tabs.Add(new PreviewTab { Path = path, Title = name, Content = content });
             _activeTab = _tabs.Count - 1;
             UpdateTabStrip();
             SyncPreviewVisibility();
             EmptyHint.Visibility = Visibility.Collapsed;
+            UpdateBreadcrumb(path);
         }
         catch (Exception ex)
         {
-            LogBus.Instance.Error("Files", $"预览失败 {info.Path}: {ex.Message}");
-            PathText.Text = $"预览失败：{ex.Message}";
+            LogBus.Instance.Error("Files", $"预览失败 {path}: {ex.Message}");
+            StatusText.Text = $"预览失败：{ex.Message}";
         }
     }
 
@@ -503,30 +738,32 @@ public sealed partial class FilesPage : UserControl
 
             var chip = new Border
             {
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(10, 4, 4, 4),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(8, 3, 4, 3),
                 Background = active
+                    ? GetBrush("CardBackgroundFillColorSecondaryBrush", Colors.DimGray)
+                    : new SolidColorBrush(Colors.Transparent),
+                BorderThickness = new Thickness(0, 0, 0, active ? 1 : 0),
+                BorderBrush = active
                     ? GetBrush("AccentFillColorDefaultBrush", Colors.SteelBlue)
-                    : GetBrush("CardBackgroundFillColorDefaultBrush", Colors.Transparent),
+                    : new SolidColorBrush(Colors.Transparent),
             };
 
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
             row.Children.Add(new TextBlock
             {
                 Text = tab.Title,
-                MaxWidth = 200,
+                MaxWidth = 170,
+                FontSize = 12.5,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = active
-                    ? GetBrush("TextOnAccentFillColorPrimaryBrush", Colors.White)
-                    : GetBrush("TextFillColorPrimaryBrush", Colors.White),
             });
 
             var close = new Button
             {
                 Content = "✕",
-                FontSize = 10,
-                Padding = new Thickness(6, 0, 6, 0),
+                FontSize = 9,
+                Padding = new Thickness(5, 0, 5, 0),
                 Background = new SolidColorBrush(Colors.Transparent),
                 BorderThickness = new Thickness(0),
             };
@@ -549,6 +786,7 @@ public sealed partial class FilesPage : UserControl
         _activeTab = index;
         UpdateTabStrip();
         SyncPreviewVisibility();
+        UpdateBreadcrumb(_tabs[index].Path);
     }
 
     private void CloseTab(int index)
@@ -578,32 +816,45 @@ public sealed partial class FilesPage : UserControl
         }
     }
 
+    // ---------------------------------------------------------------------
+    // 文件操作
+    // ---------------------------------------------------------------------
+
+    private Node? SelectedNode =>
+        !string.IsNullOrEmpty(_selectedPath) && _nodesByPath.TryGetValue(_selectedPath, out var node)
+            ? node
+            : null;
+
+    private string CurrentDirectory() =>
+        SelectedNode is { } node
+            ? node.IsDirectory
+                ? node.Path
+                : SftpBrowser.ParentOf(node.Path)
+            : "/";
+
     private void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        if (Tree.SelectedNode is not { } node || !_nodes.TryGetValue(node, out var info) || _browser is null)
+        if (SelectedNode is { IsDirectory: true } node)
         {
-            BuildTree();
+            RefreshNode(node);
             return;
         }
 
-        node.Children.Clear();
-        node.HasUnrealizedChildren = info.IsDirectory;
-        if (info.IsDirectory)
+        if (_root is not null)
         {
-            node.IsExpanded = true;
-            _ = LoadChildrenAsync(node, info.Path);
+            RefreshNode(_root);
         }
     }
 
     private async void OnMkdirClick(object sender, RoutedEventArgs e)
     {
         var directory = CurrentDirectory();
-        if (_browser is null || directory is null)
+        if (_browser is null)
         {
             return;
         }
 
-        var name = await PromptAsync("新建文件夹", "文件夹名称", "新建文件夹");
+        var name = await PromptAsync("新建文件夹", "文件夹名称", string.Empty);
         if (string.IsNullOrWhiteSpace(name))
         {
             return;
@@ -612,7 +863,7 @@ public sealed partial class FilesPage : UserControl
         try
         {
             await _browser.CreateDirectoryAsync(SftpBrowser.Join(directory, name.Trim()));
-            RefreshCurrent();
+            RefreshPath(directory);
         }
         catch (Exception ex)
         {
@@ -622,23 +873,22 @@ public sealed partial class FilesPage : UserControl
 
     private async void OnRenameClick(object sender, RoutedEventArgs e)
     {
-        var info = SelectedInfo;
-        if (_browser is null || info is null)
+        var node = SelectedNode;
+        if (_browser is null || node is null || node.Path == "/")
         {
             return;
         }
 
-        var name = await PromptAsync("重命名", "新名称", info.Name);
-        if (string.IsNullOrWhiteSpace(name) || name.Trim() == info.Name)
+        var name = await PromptAsync("重命名", "新名称", node.Name);
+        if (string.IsNullOrWhiteSpace(name) || name.Trim() == node.Name)
         {
             return;
         }
 
         try
         {
-            await _browser.RenameAsync(info.Path, SftpBrowser.Join(SftpBrowser.ParentOf(info.Path), name.Trim()));
-            _nodes.Clear();
-            BuildTree();
+            await _browser.RenameAsync(node.Path, SftpBrowser.Join(SftpBrowser.ParentOf(node.Path), name.Trim()));
+            RefreshPath(SftpBrowser.ParentOf(node.Path));
         }
         catch (Exception ex)
         {
@@ -648,8 +898,8 @@ public sealed partial class FilesPage : UserControl
 
     private async void OnDeleteClick(object sender, RoutedEventArgs e)
     {
-        var info = SelectedInfo;
-        if (_browser is null || info is null)
+        var node = SelectedNode;
+        if (_browser is null || node is null || node.Path == "/")
         {
             return;
         }
@@ -657,7 +907,7 @@ public sealed partial class FilesPage : UserControl
         var confirm = new ContentDialog
         {
             Title = "删除",
-            Content = $"确定删除「{info.Name}」？" + (info.IsDirectory ? "\n目录必须为空。" : string.Empty),
+            Content = $"确定删除「{node.Name}」？" + (node.IsDirectory ? "\n目录必须为空。" : string.Empty),
             PrimaryButtonText = "删除",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Close,
@@ -671,9 +921,8 @@ public sealed partial class FilesPage : UserControl
 
         try
         {
-            await _browser.DeleteAsync(info.Path, info.IsDirectory);
-            _nodes.Clear();
-            BuildTree();
+            await _browser.DeleteAsync(node.Path, node.IsDirectory);
+            RefreshPath(SftpBrowser.ParentOf(node.Path));
         }
         catch (Exception ex)
         {
@@ -683,15 +932,15 @@ public sealed partial class FilesPage : UserControl
 
     private async void OnPropsClick(object sender, RoutedEventArgs e)
     {
-        var info = SelectedInfo;
-        if (_browser is null || info is null)
+        var node = SelectedNode;
+        if (_browser is null || node is null)
         {
             return;
         }
 
         try
         {
-            var entry = await _browser.GetAttributesAsync(info.Path);
+            var entry = await _browser.GetAttributesAsync(node.Path);
             await MessageAsync(
                 "属性",
                 $"名称：{entry.Name}\n路径：{entry.FullPath}\n类型：{(entry.IsDirectory ? "目录" : "文件")}\n" +
@@ -705,8 +954,8 @@ public sealed partial class FilesPage : UserControl
 
     private async void OnDownloadClick(object sender, RoutedEventArgs e)
     {
-        var info = SelectedInfo;
-        if (_browser is null || info is null || info.IsDirectory)
+        var node = SelectedNode;
+        if (_browser is null || node is null || node.IsDirectory)
         {
             await MessageAsync("下载", "请选择一个文件（目录下载暂不支持）");
             return;
@@ -719,19 +968,19 @@ public sealed partial class FilesPage : UserControl
         }
 
         Directory.CreateDirectory(directory);
-        var target = UniquePath(System.IO.Path.Combine(directory, info.Name));
+        var target = UniquePath(Path.Combine(directory, node.Name));
 
         var bar = new ProgressBar { Minimum = 0, Maximum = 1, Value = 0, Width = 320 };
         var label = new TextBlock { Text = "准备下载…" };
         var dialog = new ContentDialog
         {
-            Title = $"下载 {info.Name}",
+            Title = $"下载 {node.Name}",
             Content = new StackPanel { Spacing = 8, Children = { bar, label } },
             CloseButtonText = "取消",
             XamlRoot = XamlRoot,
         };
 
-        var cts = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
         dialog.CloseButtonClick += (_, _) => cts.Cancel();
         var showing = dialog.ShowAsync();
 
@@ -750,7 +999,7 @@ public sealed partial class FilesPage : UserControl
                 }
             });
 
-            await _browser.DownloadAsync(info.Path, target, progress, cts.Token);
+            await _browser.DownloadAsync(node.Path, target, progress, cts.Token);
             dialog.Hide();
             await MessageAsync("下载完成", target);
         }
@@ -766,51 +1015,58 @@ public sealed partial class FilesPage : UserControl
         finally
         {
             await showing;
-            cts.Dispose();
         }
     }
 
     private void OnTerminalClick(object sender, RoutedEventArgs e)
     {
-        var info = SelectedInfo;
-        var directory = info is null
-            ? "/"
-            : info.IsDirectory
-                ? info.Path
-                : SftpBrowser.ParentOf(info.Path);
-
-        NavigationService.Instance.OpenTerminal(_serverId, directory);
+        NavigationService.Instance.OpenTerminal(_serverId, CurrentDirectory());
         NavigationService.Instance.GoToPage("terminal");
     }
 
-    private string? CurrentDirectory()
+    private void RefreshPath(string directoryPath)
     {
-        var info = SelectedInfo;
-        return info is null ? "/" : info.IsDirectory ? info.Path : SftpBrowser.ParentOf(info.Path);
+        if (_nodesByPath.TryGetValue(directoryPath, out var node) && node.IsDirectory)
+        {
+            RefreshNode(node);
+        }
     }
 
-    private void RefreshCurrent()
+    private async void RefreshNode(Node node)
     {
-        if (Tree.SelectedNode is { } node &&
-            _nodes.TryGetValue(node, out var info) &&
-            info.IsDirectory &&
-            _browser is not null)
+        node.Loaded = false;
+        node.Children.Clear();
+        if (node.Expanded)
         {
-            node.Children.Clear();
-            node.HasUnrealizedChildren = true;
-            if (node.IsExpanded)
-            {
-                _ = LoadChildrenAsync(node, info.Path);
-            }
-            else
-            {
-                node.IsExpanded = true;
-            }
+            RemoveChildRows(node);
         }
-        else
+
+        await LoadChildrenAsync(node, expand: true);
+    }
+
+    // ---------------------------------------------------------------------
+
+    private Task RunOnUiAsync(Action action)
+    {
+        if (DispatcherQueue.HasThreadAccess)
         {
-            BuildTree();
+            action();
+            return Task.CompletedTask;
         }
+
+        var completion = new TaskCompletionSource();
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            try
+            {
+                action();
+            }
+            finally
+            {
+                completion.SetResult();
+            }
+        });
+        return completion.Task;
     }
 
     private async Task<string?> PromptAsync(string title, string label, string initial)
@@ -842,11 +1098,48 @@ public sealed partial class FilesPage : UserControl
         await dialog.ShowAsync();
     }
 
-    private bool IsDarkTheme() =>
-        ActualTheme == ElementTheme.Dark;
+    private static bool IsDarkTheme()
+    {
+        try
+        {
+            // 不依赖 UserControl.ActualTheme（页面在可视树外构造时可能拿不到正确值），
+            // 直接读系统背景色亮度判断深浅色
+            var background = new Windows.UI.ViewManagement.UISettings()
+                .GetColorValue(Windows.UI.ViewManagement.UIColorType.Background);
+            return background.R < 128;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     private static bool IsImage(string extension) =>
         extension is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" or ".ico";
+
+    private static (string Glyph, Color Color) IconFor(string name, bool isDirectory)
+    {
+        if (isDirectory)
+        {
+            return ("\uE8B7", Color.FromArgb(255, 220, 182, 122));
+        }
+
+        var extension = Path.GetExtension(name).ToLowerInvariant();
+        return extension switch
+        {
+            ".md" or ".markdown" => ("\uE7C3", Color.FromArgb(255, 81, 154, 186)),
+            ".cs" or ".dart" or ".py" or ".js" or ".ts" or ".tsx" or ".jsx" or ".go" or ".rs" or ".c" or ".cpp" or ".h" or ".hpp" or ".java" or ".kt" or ".sh" or ".ps1"
+                => ("\uE943", Color.FromArgb(255, 86, 156, 214)),
+            ".json" or ".yaml" or ".yml" or ".toml" or ".xml" or ".ini"
+                => ("\uE7C3", Color.FromArgb(255, 203, 203, 65)),
+            ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" or ".ico" or ".svg"
+                => ("\uEB9F", Color.FromArgb(255, 160, 116, 196)),
+            ".zip" or ".tar" or ".gz" or ".7z" or ".rar" or ".xz"
+                => ("\uE7C3", Color.FromArgb(255, 204, 120, 50)),
+            ".log" => ("\uE7C3", Color.FromArgb(255, 158, 158, 158)),
+            _ => ("\uE7C3", Color.FromArgb(255, 197, 197, 197)),
+        };
+    }
 
     private static string UniquePath(string path)
     {
@@ -855,12 +1148,12 @@ public sealed partial class FilesPage : UserControl
             return path;
         }
 
-        var directory = System.IO.Path.GetDirectoryName(path) ?? ".";
-        var name = System.IO.Path.GetFileNameWithoutExtension(path);
-        var extension = System.IO.Path.GetExtension(path);
+        var directory = Path.GetDirectoryName(path) ?? ".";
+        var name = Path.GetFileNameWithoutExtension(path);
+        var extension = Path.GetExtension(path);
         for (var i = 1; i < 1000; i++)
         {
-            var candidate = System.IO.Path.Combine(directory, $"{name} ({i}){extension}");
+            var candidate = Path.Combine(directory, $"{name} ({i}){extension}");
             if (!File.Exists(candidate))
             {
                 return candidate;

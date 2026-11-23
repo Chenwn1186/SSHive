@@ -10,6 +10,8 @@
 | .NET SDK | **10.0**（LTS） | 本机已装在 `%USERPROFILE%\.dotnet`（免管理员）；也可用系统安装版 |
 | Windows | 10 1809+ / 11 | Windows App SDK 2.x 的最低要求 |
 | WebView2 运行时 | 系统自带或[单独安装](https://developer.microsoft.com/microsoft-edge/webview2/) | Win11 已内置；缺失时终端/网页不可用 |
+| .NET 10 桌面运行时 | 框架依赖发布必需 | https://dotnet.microsoft.com/download/dotnet/10.0 |
+| Windows App Runtime 2.7 | 框架依赖发布必需 | https://aka.ms/windowsappsdk/2.7/latest/windowsappruntimeinstall-x64.exe |
 | Visual Studio | **不需要** | 命令行 `dotnet build` 即可；VS 里打开需 2022 17.14+ / 2026 |
 
 > 不需要 Windows SDK 也能编译 C# WinUI 3（已实测）；只有 C++ 组件或 MSIX 打包才需要。
@@ -35,9 +37,17 @@ $dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe"
 
 产物：`winui\src\SSHive.App\bin\<Config>\net10.0-windows10.0.19041.0\win-x64\sshive.exe`
 
+发布体积（实测）：
+
+| 方式 | 目录 | zip | 说明 |
+|---|---:|---:|---|
+| 框架依赖（默认） | 44MB | 12.8MB | 需预装 .NET 10 桌面运行时 + Windows App Runtime 2.7 |
+| 自包含（`-SelfContained` / `-p:SelfContained=true`） | 182MB | 69.7MB | 零依赖绿色包 |
+
 排障开关：
 
-- `SSHIVE_START_PAGE=terminal|files|web|tunnels|servers|logs`：启动直接进入指定分区；
+- `SSHIVE_START_PAGE=terminal|files|web|tunnels|servers|logs|settings`：启动直接进入指定分区；
+- `SSHIVE_OPEN_FILE=/远端/文件/路径`：文件页启动后直接打开该文件（验收/排障用）；
 - `SSHIVE_TERMINAL_DEVTOOLS=1`：允许终端 WebView2 打开 DevTools（F12）；
 - `SSHIVE_FAKE_VERSION=1.0.0`：让更新检查认为当前版本更旧（测更新流程用）。
 
@@ -93,7 +103,7 @@ winui\
 | 自包含包 174MB | WinAppSDK 运行时 + .NET 运行时全量；可接受的绿色包体积，裁剪方案见 spike 报告第 6 节 |
 | WebView2 缺失 | 启动时终端/网页页会给出提示；安装 Evergreen Runtime 后重启即可 |
 | 标签条是自绘的（不是 WinUI TabView） | TabView 的内容区不会把 UserControl 撑满（实测高度只有 1px），终端/网页都改为"标签条 + 常驻内容网格" |
-| 文件预览暂无语法高亮 | 文本预览是只读等宽 TextBox（大文件也能开）；语法高亮（TextMate）列为后续优化 |
+| 文本预览 | 普通文本用 TextBlock（必须给不透明背景，否则 WinUI 会禁用 ClearType，字会发糊）；代码/配置类文件走 highlight.js（190+ 语言、带行号） |
 | 下载只支持单个文件 | 目录下载未实现（与 Flutter 版行为一致） |
 
 ## 7. 测试

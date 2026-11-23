@@ -1,0 +1,27 @@
+<UserControl
+    x:Class="SSHive.App.Views.Preview.TextViewer"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    UseLayoutRounding="True">
+
+    <!--
+      必须给不透明背景：WinUI 在透明背景上会禁用 ClearType，回退成灰度抗锯齿，
+      同样的字号看起来就是"糊的"。文本区域用主题背景色铺底后才是清晰的次像素渲染。
+    -->
+    <ScrollViewer
+        x:Name="Scroll"
+        Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+        HorizontalScrollBarVisibility="Auto"
+        HorizontalScrollMode="Enabled"
+        VerticalScrollBarVisibility="Auto"
+        VerticalScrollMode="Enabled">
+        <TextBlock
+            x:Name="Body"
+            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+            FontFamily="Cascadia Mono,Consolas"
+            FontSize="12.5"
+            IsTextSelectionEnabled="True"
+            LineHeight="19"
+            TextWrapping="NoWrap" />
+    </ScrollViewer>
+</UserControl>

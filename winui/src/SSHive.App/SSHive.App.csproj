@@ -9,14 +9,19 @@
     <!-- 产出 sshive.exe：沿用旧版文件名，更新器/部署脚本/pin 到任务栏的快捷方式都不需要改。 -->
     <AssemblyName>sshive</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app_icon.ico</ApplicationIcon>
     <Platforms>x64</Platforms>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>
     <EnableMsixTooling>true</EnableMsixTooling>
     <!-- 绿色包：不打包 MSIX，自带 Windows App SDK 运行时。 -->
     <WindowsPackageType>None</WindowsPackageType>
-    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
-    <SelfContained>true</SelfContained>
+    <!--
+      默认框架依赖（业界常见做法）：依赖系统已装 .NET 10 桌面运行时与 Windows App Runtime 2.7。
+      需要"零依赖绿色包"时用：dotnet publish -p:SelfContained=true -p:WindowsAppSDKSelfContained=true
+    -->
+    <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>
+    <WindowsAppSDKSelfContained Condition="'$(WindowsAppSDKSelfContained)' == ''">false</WindowsAppSDKSelfContained>
     <PublishReadyToRun>false</PublishReadyToRun>
     <PublishTrimmed>false</PublishTrimmed>
   </PropertyGroup>
@@ -53,6 +58,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="Assets\**\*"
+             Link="Assets\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Code\**\*"
+             Link="Markdown\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Markdown\**\*"
              Link="Markdown\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest"
