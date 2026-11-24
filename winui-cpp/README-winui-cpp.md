@@ -1,6 +1,8 @@
-# SSHive · C++/WinRT 版（体积优化重写）
+# SSHive · C++/WinRT 版（体积优化重写，**已搁置**）
 
 目标：用 C++/WinRT 重写 PC 端，去掉 .NET 的 WinRT 投影（`Microsoft.Windows.SDK.NET.dll`，23.7 MB）。
+
+> 2026-11-24：按用户决定暂时搁置，先完善 C# 版。工程保留在 `winui-cpp/`，可随时继续。
 
 ## 现状（P0 骨架已跑通）
 
