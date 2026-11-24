@@ -221,6 +221,7 @@
 
                 <Border
                     Grid.Row="0"
+                    Height="38"
                     Padding="8,4"
                     Background="{ThemeResource LayerFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"

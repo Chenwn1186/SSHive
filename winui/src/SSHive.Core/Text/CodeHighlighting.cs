@@ -12,6 +12,9 @@ public sealed class HighlightedLine
 {
     public int Number { get; set; }
 
+    /// <summary>整行纯文本（换行断点计算用，避免每次从 Spans 拼接）。</summary>
+    public string Text { get; set; } = string.Empty;
+
     public List<CodeSpan> Spans { get; } = new();
 }
 
@@ -160,6 +163,7 @@ public static class CodeHighlighting
                 }
 
                 model.Number = lines.Count + 1;
+                model.Text = line;
                 lines.Add(model);
             }
 

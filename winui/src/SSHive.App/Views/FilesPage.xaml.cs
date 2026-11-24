@@ -801,12 +801,14 @@ public sealed partial class FilesPage : UserControl
 
             var chip = new Border
             {
+                Height = 30,
                 CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(8, 3, 4, 3),
                 Background = active
                     ? GetBrush("CardBackgroundFillColorSecondaryBrush", Colors.DimGray)
                     : new SolidColorBrush(Colors.Transparent),
-                BorderThickness = new Thickness(0, 0, 0, active ? 1 : 0),
+                // 边框厚度恒定（只用颜色区分选中），避免切换标签时标签条高度跳动 1px
+                BorderThickness = new Thickness(0, 0, 0, 1),
                 BorderBrush = active
                     ? GetBrush("AccentFillColorDefaultBrush", Colors.SteelBlue)
                     : new SolidColorBrush(Colors.Transparent),
@@ -1300,13 +1302,16 @@ public sealed partial class FilesPage : UserControl
         }
     }
 
-    private void OnViewerSettingChanged(object sender, SelectionChangedEventArgs e) => ApplyViewerSettings();
+    private void OnViewerSettingChanged(object sender, SelectionChangedEventArgs e) => ApplyViewerSettings(sender);
 
-    private void OnViewerNumberChanged(NumberBox sender, NumberBoxValueChangedEventArgs args) => ApplyViewerSettings();
+    private void OnViewerNumberChanged(NumberBox sender, NumberBoxValueChangedEventArgs args) => ApplyViewerSettings(sender);
 
-    private void OnViewerWrapToggled(object sender, RoutedEventArgs e) => ApplyViewerSettings();
+    private void OnViewerWrapToggled(object sender, RoutedEventArgs e)
+    {
+        ApplyViewerSettings(sender);
+    }
 
-    private void ApplyViewerSettings()
+    private void ApplyViewerSettings(object? sender = null)
     {
         if (_suppressViewerSettings)
         {
@@ -1326,7 +1331,6 @@ public sealed partial class FilesPage : UserControl
         preferences.ViewerCharacterSpacing = spacing;
         preferences.ViewerWordWrap = wrap;
 
-        LogBus.Instance.Debug("Preview", $"应用预览设置：字体={font} 字号={fontSize} 行高={lineHeight} 间距={spacing} 换行={wrap}");
         foreach (var tab in _tabs)
         {
             switch (tab.Content)
