@@ -74,6 +74,35 @@ public static class UpdateService
 
     public static int CompareVersions(string a, string b) => VersionComparer.Compare(a, b);
 
+    /// <summary>发布资产命名约定（与 Flutter 版更新器保持一致）：<c>SSHive-&lt;version&gt;-windows-x64.zip</c>。</summary>
+    public static string AssetName(string version) => $"SSHive-{version}-windows-x64.zip";
+
+    /// <summary>该版本是否被用户"忽略此版本"。</summary>
+    public static bool IsSkipped(UpdateInfo info, string? skippedVersion) =>
+        info.Status == UpdateStatus.Available &&
+        !string.IsNullOrWhiteSpace(info.LatestVersion) &&
+        !string.IsNullOrWhiteSpace(skippedVersion) &&
+        CompareVersions(info.LatestVersion!, skippedVersion!) == 0;
+
+    /// <summary>安装目录是否可写（更新助手要在那里覆盖文件；Program Files 需要管理员）。</summary>
+    public static bool CanWriteInstallDirectory(out string? error)
+    {
+        error = null;
+        var installDir = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
+        try
+        {
+            var probe = Path.Combine(installDir, $".write-probe-{Environment.ProcessId}");
+            File.WriteAllText(probe, "probe");
+            File.Delete(probe);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = $"安装目录不可写：{installDir}" + Environment.NewLine + ex.Message;
+            return false;
+        }
+    }
+
     // ---------------------------------------------------------------------
     // 解析（纯函数，便于单测）
     // ---------------------------------------------------------------------

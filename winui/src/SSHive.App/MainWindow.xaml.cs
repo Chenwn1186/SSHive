@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using SSHive.App.Services;
 using SSHive.App.Views;
+using SSHive.Core.Update;
 using Windows.Graphics;
 
 namespace SSHive.App;
@@ -55,6 +56,7 @@ public sealed partial class MainWindow : Window
             .OfType<NavigationViewItem>()
             .FirstOrDefault(item => item.Tag is string tag && string.Equals(tag, startTag, StringComparison.Ordinal));
         Nav.SelectedItem = startItem ?? Nav.MenuItems[0];
+        _ = CheckForUpdatesAsync();
         ShowPage(startItem?.Tag as string ?? "servers");
     }
 
@@ -103,7 +105,7 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            DispatcherQueue.TryEnqueue(UpdateStatus);
+            DispatcherQueue.TryEnqueue(() => UpdateStatus());
         }
     }
 
@@ -194,6 +196,34 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private string? _updateBadge;
+
+    private async Task CheckForUpdatesAsync()
+    {
+        try
+        {
+            var info = await UpdateNotifier.CheckAsync();
+            if (info is { Status: SSHive.Core.Update.UpdateStatus.Available } &&
+                !UpdateService.IsSkipped(info, AppState.Instance.Preferences.SkippedVersion))
+            {
+                _updateBadge = $"发现新版本 v{info.LatestVersion}（点击更新）　·　";
+                DispatcherQueue.TryEnqueue(() => UpdateStatus());
+            }
+        }
+        catch
+        {
+            // 更新检查失败不影响启动
+        }
+    }
+
+    private void OnStatusTapped(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e)
+    {
+        if (_updateBadge is not null)
+        {
+            NavigationService.Instance.GoToPage("settings");
+        }
+    }
+
     private void UpdateStatus()
     {
         var state = AppState.Instance;
@@ -201,7 +231,7 @@ public sealed partial class MainWindow : Window
         var connected = state.Servers.Count(s => state.SessionOf(s.Id)?.IsConnected == true);
         var running = state.Tunnels.Count(t => state.RuntimeOf(t.Id)?.IsRunning == true);
         StatusText.Text =
-            $"v{version}　·　{state.Servers.Count} 个服务器（{connected} 已连接）　·　" +
+            $"{_updateBadge}v{version}　·　{state.Servers.Count} 个服务器（{connected} 已连接）　·　" +
             $"{state.Tunnels.Count} 条隧道（{running} 运行中）";
     }
 }

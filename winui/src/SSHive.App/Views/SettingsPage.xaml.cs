@@ -16,6 +16,7 @@ public sealed partial class SettingsPage : UserControl
     {
         InitializeComponent();
         Loaded += OnLoaded;
+        Unloaded += (_, _) => UpdateNotifier.Changed -= OnUpdateChanged;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -29,6 +30,13 @@ public sealed partial class SettingsPage : UserControl
         ViewerScrollBox.Value = preferences.ViewerScrollFactor;
         DownloadDirBox.Text = preferences.DownloadDirectory ?? string.Empty;
         _loading = false;
+
+        UpdateNotifier.Changed -= OnUpdateChanged;
+        UpdateNotifier.Changed += OnUpdateChanged;
+        if (UpdateNotifier.Last is { } cached)
+        {
+            RenderResult(cached);
+        }
     }
 
     private void OnVerboseToggled(object sender, RoutedEventArgs e)
@@ -63,42 +71,94 @@ public sealed partial class SettingsPage : UserControl
         }
     }
 
+    private CancellationTokenSource? _downloadCts;
+
     private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
     {
         CheckButton.IsEnabled = false;
         UpdateText.Text = "正在检查…";
         try
         {
-            var info = await UpdateService.CheckAsync();
-            _pendingUpdate = info;
-
-            switch (info.Status)
+            var info = await UpdateNotifier.CheckAsync(force: true);
+            if (info is not null)
             {
-                case UpdateStatus.Failed:
-                    UpdateText.Text = $"检查失败：{info.Error}";
-                    InstallButton.Visibility = Visibility.Collapsed;
-                    break;
-                case UpdateStatus.UpToDate:
-                    UpdateText.Text = $"已是最新版本 v{info.CurrentVersion}";
-                    InstallButton.Visibility = Visibility.Collapsed;
-                    break;
-                default:
-                    var size = info.DownloadBytes is > 0
-                        ? $"，安装包 {info.DownloadBytes / 1048576.0:0.0} MB"
-                        : string.Empty;
-                    UpdateText.Text = $"发现新版本 v{info.LatestVersion}{size}" +
-                                      (string.IsNullOrWhiteSpace(info.Notes)
-                                          ? string.Empty
-                                          : "\n\n" + info.Notes);
-                    InstallButton.Visibility = info.DownloadUrl is null
-                        ? Visibility.Collapsed
-                        : Visibility.Visible;
-                    break;
+                RenderResult(info);
             }
         }
         finally
         {
             CheckButton.IsEnabled = true;
+        }
+    }
+
+    private void OnUpdateChanged(UpdateInfo info) =>
+        DispatcherQueue.TryEnqueue(() => RenderResult(info));
+
+    private void RenderResult(UpdateInfo info)
+    {
+        _pendingUpdate = info;
+        var skipped = UpdateService.IsSkipped(info, AppState.Instance.Preferences.SkippedVersion);
+
+        switch (info.Status)
+        {
+            case SSHive.Core.Update.UpdateStatus.Failed:
+                UpdateText.Text = $"检查失败：{info.Error}";
+                InstallButton.Visibility = Visibility.Collapsed;
+                SkipButton.Visibility = Visibility.Collapsed;
+                ReleaseLink.Visibility = Visibility.Collapsed;
+                break;
+
+            case SSHive.Core.Update.UpdateStatus.UpToDate:
+                UpdateText.Text = $"已是最新版本 v{info.CurrentVersion}";
+                InstallButton.Visibility = Visibility.Collapsed;
+                SkipButton.Visibility = Visibility.Collapsed;
+                ReleaseLink.Visibility = string.IsNullOrEmpty(info.ReleaseUrl)
+                    ? Visibility.Collapsed
+                    : Visibility.Visible;
+                break;
+
+            default:
+                var size = info.DownloadBytes is > 0
+                    ? $"，安装包 {info.DownloadBytes / 1048576.0:0.0} MB"
+                    : string.Empty;
+                var body = ReleaseNotes.ToPlainText(info.Notes);
+                var notes = string.IsNullOrEmpty(body) ? string.Empty : Environment.NewLine + Environment.NewLine + body;
+                UpdateText.Text = skipped
+                    ? $"已忽略版本 v{info.LatestVersion}（当前 v{info.CurrentVersion}）{notes}"
+                    : $"发现新版本 v{info.LatestVersion}{size}（当前 v{info.CurrentVersion}）{notes}";
+                InstallButton.Visibility = skipped || info.DownloadUrl is null
+                    ? Visibility.Collapsed
+                    : Visibility.Visible;
+                SkipButton.Visibility = skipped ? Visibility.Collapsed : Visibility.Visible;
+                ReleaseLink.Visibility = string.IsNullOrEmpty(info.ReleaseUrl)
+                    ? Visibility.Collapsed
+                    : Visibility.Visible;
+                break;
+        }
+    }
+
+    private void OnSkipVersionClick(object sender, RoutedEventArgs e)
+    {
+        if (_pendingUpdate?.LatestVersion is not { Length: > 0 } version)
+        {
+            return;
+        }
+
+        AppState.Instance.Preferences.SkippedVersion = version;
+        _ = AppState.Instance.SaveSettingsAsync();
+        RenderResult(_pendingUpdate);
+    }
+
+    private void OnCancelDownloadClick(object sender, RoutedEventArgs e)
+    {
+        _downloadCts?.Cancel();
+    }
+
+    private async void OnReleaseLinkClick(object sender, RoutedEventArgs e)
+    {
+        if (_pendingUpdate?.ReleaseUrl is { Length: > 0 } url)
+        {
+            await Windows.System.Launcher.LaunchUriAsync(new Uri(url));
         }
     }
 
@@ -112,9 +172,13 @@ public sealed partial class SettingsPage : UserControl
 
         InstallButton.IsEnabled = false;
         CheckButton.IsEnabled = false;
+        SkipButton.IsEnabled = false;
+        CancelButton.Visibility = Visibility.Visible;
         Progress.Visibility = Visibility.Visible;
+        Progress.Value = 0;
 
         using var cts = new CancellationTokenSource();
+        _downloadCts = cts;
         try
         {
             var progress = new Progress<(long Received, long? Total)>(pair =>
@@ -122,21 +186,36 @@ public sealed partial class SettingsPage : UserControl
                 if (pair.Total is > 0)
                 {
                     Progress.Value = (double)pair.Received / pair.Total.Value;
+                    UpdateText.Text = $"下载中 {pair.Received / 1048576.0:0.0} / {pair.Total.Value / 1048576.0:0.0} MB" +
+                                      $"（{pair.Received * 100 / pair.Total.Value}%）";
                 }
-
-                UpdateText.Text = pair.Total is > 0
-                    ? $"下载中 {pair.Received / 1048576.0:0.0} / {pair.Total.Value / 1048576.0:0.0} MB"
-                    : $"下载中 {pair.Received / 1048576.0:0.0} MB";
+                else
+                {
+                    UpdateText.Text = $"下载中 {pair.Received / 1048576.0:0.0} MB";
+                }
             });
 
             var zip = await UpdateService.DownloadAsync(info, progress, cts.Token);
             UpdateText.Text = "正在解包…";
             var staged = await UpdateService.StageAsync(zip, info, cts.Token);
 
+            if (!UpdateService.CanWriteInstallDirectory(out var writeError))
+            {
+                await new ContentDialog
+                {
+                    Title = "无法自动更新",
+                    Content = writeError + Environment.NewLine + Environment.NewLine + "请把应用放到用户可写目录，或以管理员身份运行后重试。",
+                    CloseButtonText = "知道了",
+                    XamlRoot = XamlRoot,
+                }.ShowAsync();
+                UpdateText.Text = "安装目录不可写，更新未应用";
+                return;
+            }
+
             var confirm = new ContentDialog
             {
                 Title = $"更新已就绪：v{info.LatestVersion}",
-                Content = "现在重启应用即可完成更新。\n\n" +
+                Content = "现在重启应用即可完成更新。" + Environment.NewLine + Environment.NewLine +
                           "助手会在应用退出后覆盖安装目录并重新启动，网页登录状态（WebView2 数据）会保留。",
                 PrimaryButtonText = "立即重启并更新",
                 CloseButtonText = "稍后",
@@ -151,7 +230,7 @@ public sealed partial class SettingsPage : UserControl
         }
         catch (OperationCanceledException)
         {
-            UpdateText.Text = "已取消";
+            UpdateText.Text = "已取消下载";
         }
         catch (Exception ex)
         {
@@ -160,9 +239,12 @@ public sealed partial class SettingsPage : UserControl
         }
         finally
         {
+            _downloadCts = null;
             Progress.Visibility = Visibility.Collapsed;
+            CancelButton.Visibility = Visibility.Collapsed;
             InstallButton.IsEnabled = true;
             CheckButton.IsEnabled = true;
+            SkipButton.IsEnabled = true;
         }
     }
 }

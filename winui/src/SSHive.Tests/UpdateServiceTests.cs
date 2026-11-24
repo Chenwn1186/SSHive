@@ -86,4 +86,53 @@ public sealed class UpdateServiceTests
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
     }
+
+
+    [Fact]
+    public void 资产名与旧版更新器约定一致()
+    {
+        Assert.Equal("SSHive-2.1.0-windows-x64.zip", UpdateService.AssetName("2.1.0"));
+    }
+
+    [Fact]
+    public void 忽略版本只匹配同一版本()
+    {
+        var available = new UpdateInfo(UpdateStatus.Available, "2.0.0", "2.1.0");
+        Assert.True(UpdateService.IsSkipped(available, "2.1.0"));
+        Assert.False(UpdateService.IsSkipped(available, "2.0.9"));
+        Assert.False(UpdateService.IsSkipped(available, null));
+        Assert.False(UpdateService.IsSkipped(new UpdateInfo(UpdateStatus.UpToDate, "2.0.0", "2.0.0"), "2.0.0"));
+    }
+
+
+    [Fact]
+    public void 发布说明转换为纯文本()
+    {
+        var markdown = string.Join(Environment.NewLine, new[]
+        {
+            "## 修复",
+            string.Empty,
+            "**现象**：底部提示条不消失",
+            string.Empty,
+            "- `busy` 未复位",
+            "- 新增超时保护",
+            string.Empty,
+            "见 [发布页](https://example.com)。",
+        });
+
+        var text = ReleaseNotes.ToPlainText(markdown);
+        Assert.DoesNotContain("##", text);
+        Assert.DoesNotContain("**", text);
+        Assert.DoesNotContain("`", text);
+        Assert.Contains("修复", text);
+        Assert.Contains("• busy 未复位", text);
+        Assert.Contains("见 发布页。", text);
+    }
+
+    [Fact]
+    public void 空发布说明返回空串()
+    {
+        Assert.Equal(string.Empty, ReleaseNotes.ToPlainText(null));
+        Assert.Equal(string.Empty, ReleaseNotes.ToPlainText("   "));
+    }
 }

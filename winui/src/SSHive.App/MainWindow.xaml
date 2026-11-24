@@ -78,7 +78,8 @@
                 x:Name="StatusText"
                 VerticalAlignment="Center"
                 FontSize="11.5"
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Tapped="OnStatusTapped" />
         </Border>
     </Grid>
 </Window>

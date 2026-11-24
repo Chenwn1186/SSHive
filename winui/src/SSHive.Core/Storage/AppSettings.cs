@@ -27,6 +27,10 @@ public sealed class Preferences
     [JsonPropertyName("viewerFontKey")]
     public string? ViewerFontKey { get; set; }
 
+    /// <summary>用户选择"忽略此版本"的版本号（自动更新检查会跳过它）。</summary>
+    [JsonPropertyName("skippedVersion")]
+    public string? SkippedVersion { get; set; }
+
     /// <summary>文本/代码预览字体族（逗号分隔的候选）。</summary>
     [JsonPropertyName("viewerFontFamily")]
     public string ViewerFontFamily { get; set; } = "Cascadia Mono, Consolas";

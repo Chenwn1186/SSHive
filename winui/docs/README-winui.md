@@ -37,6 +37,8 @@ $dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe"
 
 产物：`winui\src\SSHive.App\bin\<Config>\net10.0-windows10.0.19041.0\win-x64\sshive.exe`
 
+发布与更新流程见 [`docs/RELEASE.md`](RELEASE.md)。
+
 发布产物（仓库内，不提交）：
 
 - `winui/artifacts/release/`：框架依赖 Release 目录（51MB）
