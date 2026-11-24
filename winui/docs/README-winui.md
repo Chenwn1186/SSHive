@@ -37,6 +37,11 @@ $dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe"
 
 产物：`winui\src\SSHive.App\bin\<Config>\net10.0-windows10.0.19041.0\win-x64\sshive.exe`
 
+发布产物（仓库内，不提交）：
+
+- `winui/artifacts/release/`：框架依赖 Release 目录（51MB）
+- `winui/artifacts/release.zip`：分发包（14.0MB）
+
 发布体积（实测）：
 
 | 方式 | 目录 | zip | 说明 |
