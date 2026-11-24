@@ -9,8 +9,8 @@ using Windows.UI;
 namespace SSHive.App.Controls;
 
 /// <summary>
-/// 代码视图里的一行（自动换行模式用）：左侧行号 + 右侧可换行的高亮文本。
-/// 行号跟着逻辑行走，换行后不会错位。
+/// 代码视图里的一行：左侧行号 + 右侧高亮文本。
+/// 换行只改这一行的 TextWrapping/宽度，列表本身不重建（对齐 VS Code 的做法：只重排可视行）。
 /// </summary>
 public sealed class CodeLineControl : ContentControl
 {
@@ -20,14 +20,51 @@ public sealed class CodeLineControl : ContentControl
         typeof(CodeLineControl),
         new PropertyMetadata(null, OnLineChanged));
 
+    private RichTextBlock? _block;
+    private TextBlock? _number;
+
     public HighlightedLine? Line
     {
         get => (HighlightedLine?)GetValue(LineProperty);
         set => SetValue(LineProperty, value);
     }
 
+    public CodeLineControl()
+    {
+        HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Top;
+        HorizontalAlignment = HorizontalAlignment.Stretch;
+    }
+
     private static void OnLineChanged(DependencyObject d, DependencyPropertyChangedEventArgs e) =>
         ((CodeLineControl)d).Build();
+
+    /// <summary>布局参数变化或换行开关切换时调用：只更新本行，不重建列表。</summary>
+    public void ApplyMode()
+    {
+        var family = new FontFamily(CodeViewStyle.FontFamily);
+        if (_number is not null)
+        {
+            _number.FontFamily = family;
+            _number.FontSize = CodeViewStyle.FontSize;
+            _number.LineHeight = CodeViewStyle.LineHeight;
+            _number.CharacterSpacing = CodeViewStyle.CharacterSpacing;
+            _number.Width = CodeViewStyle.GutterWidth;
+        }
+
+        if (_block is not null)
+        {
+            _block.FontFamily = family;
+            _block.FontSize = CodeViewStyle.FontSize;
+            _block.LineHeight = CodeViewStyle.LineHeight;
+            _block.CharacterSpacing = CodeViewStyle.CharacterSpacing;
+            _block.TextWrapping = CodeViewStyle.Wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        }
+
+        Width = CodeViewStyle.Wrap && CodeViewStyle.ViewportWidth > 0
+            ? Math.Max(120, CodeViewStyle.ViewportWidth)
+            : double.NaN;
+    }
 
     private void Build()
     {
@@ -38,11 +75,11 @@ public sealed class CodeLineControl : ContentControl
         }
 
         var family = new FontFamily(CodeViewStyle.FontFamily);
-        var grid = new Grid();
+        var grid = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var number = new TextBlock
+        _number = new TextBlock
         {
             Text = Line.Number.ToString(),
             FontFamily = family,
@@ -51,22 +88,24 @@ public sealed class CodeLineControl : ContentControl
             CharacterSpacing = CodeViewStyle.CharacterSpacing,
             Foreground = DimBrush(),
             TextAlignment = TextAlignment.Right,
-            MinWidth = 46,
-            Margin = new Thickness(10, 0, 10, 0),
+            Width = CodeViewStyle.GutterWidth,
+            Padding = new Thickness(14, 0, 10, 0),
             VerticalAlignment = VerticalAlignment.Top,
             IsTextSelectionEnabled = false,
         };
-        Grid.SetColumn(number, 0);
-        grid.Children.Add(number);
+        Grid.SetColumn(_number, 0);
+        grid.Children.Add(_number);
 
-        var block = new RichTextBlock
+        _block = new RichTextBlock
         {
             FontFamily = family,
             FontSize = CodeViewStyle.FontSize,
             LineHeight = CodeViewStyle.LineHeight,
             CharacterSpacing = CodeViewStyle.CharacterSpacing,
             IsTextSelectionEnabled = true,
-            TextWrapping = TextWrapping.Wrap,
+            TextWrapping = CodeViewStyle.Wrap ? TextWrapping.Wrap : TextWrapping.NoWrap,
+            TextAlignment = TextAlignment.Left,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Top,
         };
 
@@ -97,11 +136,12 @@ public sealed class CodeLineControl : ContentControl
             paragraph.Inlines.Add(new Run { Text = " " });
         }
 
-        block.Blocks.Add(paragraph);
-        Grid.SetColumn(block, 1);
-        grid.Children.Add(block);
+        _block.Blocks.Add(paragraph);
+        Grid.SetColumn(_block, 1);
+        grid.Children.Add(_block);
 
         Content = grid;
+        ApplyMode();
     }
 
     private static Brush DimBrush() =>
