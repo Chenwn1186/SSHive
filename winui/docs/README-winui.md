@@ -37,6 +37,9 @@ $dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe"
 
 产物：`winui\src\SSHive.App\bin\<Config>\net10.0-windows10.0.19041.0\win-x64\sshive.exe`
 
+文件下载：点击下载后弹出应用内"下载到本地"对话框确认目标文件夹（默认上次使用的目录），
+不使用系统另存为/文件夹选择器——unpackaged WinUI 下它们会出现"点保存返回 null"甚至 combase 闪退。
+
 发布与更新流程见 [`docs/RELEASE.md`](RELEASE.md)。
 
 发布产物（仓库内，不提交）：
@@ -55,6 +58,7 @@ $dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe"
 
 - `SSHIVE_START_PAGE=terminal|files|web|tunnels|servers|logs|settings`：启动直接进入指定分区；
 - `SSHIVE_OPEN_FILE=/远端/文件/路径`：文件页启动后直接打开该文件（验收/排障用）；
+- `SSHIVE_DOWNLOAD_FILE=/远端/文件/路径`：启动后直接走一次下载流程（验收用，配合 `SSHIVE_OPEN_FILE`）；
 - 文件页工具栏"Aa"：文本/代码预览的字体、字号、行高、字符间距、自动换行（立即生效并持久化）；
 - `SSHIVE_TERMINAL_DEVTOOLS=1`：允许终端 WebView2 打开 DevTools（F12）；
 - `SSHIVE_FAKE_VERSION=1.0.0`：让更新检查认为当前版本更旧（测更新流程用）。

@@ -34,7 +34,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
 
         Title = "SSHive";
-        App.MainWindowHandle = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        App.MainWindow = this;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarDragRegion);
         SystemBackdrop = new MicaBackdrop();

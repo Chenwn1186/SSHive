@@ -8,8 +8,8 @@ public partial class App : Application
 {
     private Window? _window;
 
-    /// <summary>主窗口句柄（文件选择器等 WinRT API 需要）。</summary>
-    public static nint MainWindowHandle { get; set; }
+    /// <summary>主窗口（选择器需要 WindowId）。</summary>
+    public static Window? MainWindow { get; set; }
 
     public App()
     {
