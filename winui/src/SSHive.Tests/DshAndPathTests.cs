@@ -104,4 +104,15 @@ public sealed class DshAndPathTests
         Assert.Contains("ActiveEnterTimestamp", DshDiscovery.JournalSinceStartCommand);
         Assert.Contains("token=", DshDiscovery.JournalSinceStartCommand);
     }
+
+
+    [Fact]
+    public void 缓存只在服务启动时间一致时有效()
+    {
+        Assert.True(DshDiscovery.CacheMatches("Thu 2026-11-26 08:16:44 CST", "Thu 2026-11-26 08:16:44 CST"));
+        Assert.True(DshDiscovery.CacheMatches("  x  ", "x"));
+        Assert.False(DshDiscovery.CacheMatches("x", "y"));
+        Assert.False(DshDiscovery.CacheMatches(null, "x"));
+        Assert.False(DshDiscovery.CacheMatches("x", ""));
+    }
 }

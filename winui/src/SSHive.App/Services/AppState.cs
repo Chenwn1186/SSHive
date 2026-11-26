@@ -370,6 +370,72 @@ public sealed class AppState
     /// 确保该地址可在本机访问：复用已有隧道（没跑就先启），否则按需新建并启动一条；
     /// 隧道没有真正监听时抛异常，而不是返回一个打不开的地址。
     /// </summary>
+    /// <summary>
+    /// 获取 dsh-web 地址：优先从 journal 读；读不到（启动日志被轮转）时，
+    /// 只有在服务启动时间未变的情况下才复用上次缓存（token 不会变）。
+    /// </summary>
+    public async Task<DshEndpoint?> DiscoverDshAsync(
+        SshSession session,
+        string serverName,
+        CancellationToken ct = default)
+    {
+        var endpoint = await DshDiscovery.FetchAsync(session, serverName, ct).ConfigureAwait(false);
+        if (endpoint is not null)
+        {
+            RememberDshUrl(endpoint);
+            return endpoint;
+        }
+
+        var serverId = session.Server.Id;
+        if (!Settings.Preferences.DshUrlCache.TryGetValue(serverId, out var cached))
+        {
+            return null;
+        }
+
+        if (!Uri.TryCreate(cached.Url, UriKind.Absolute, out var raw))
+        {
+            Settings.Preferences.DshUrlCache.Remove(serverId);
+            _ = SaveSettingsAsync();
+            return null;
+        }
+
+        var currentStart = (await session.RunCommandAsync(DshDiscovery.StartTimeCommand, ct: ct).ConfigureAwait(false)).Trim();
+        if (!DshDiscovery.CacheMatches(cached.ServiceStartedAt, currentStart))
+        {
+            Settings.Preferences.DshUrlCache.Remove(serverId);
+            _ = SaveSettingsAsync();
+            LogBus.Instance.Info("DSH", $"{serverName}: 缓存地址已失效（服务重启过），已丢弃");
+            return null;
+        }
+
+        LogBus.Instance.Info(
+            "DSH",
+            $"{serverName}: journal 中取不到 token，改用缓存地址 {raw.Host}:{raw.Port}（服务未重启）");
+        return new DshEndpoint
+        {
+            ServerId = serverId,
+            ServerName = serverName,
+            RawUrl = raw,
+            ServiceStartedAt = cached.ServiceStartedAt,
+            FromCache = true,
+        };
+    }
+
+    private void RememberDshUrl(DshEndpoint endpoint)
+    {
+        if (string.IsNullOrWhiteSpace(endpoint.ServiceStartedAt))
+        {
+            return;
+        }
+
+        Settings.Preferences.DshUrlCache[endpoint.ServerId] = new DshUrlCacheEntry
+        {
+            Url = endpoint.RawUrl.ToString(),
+            ServiceStartedAt = endpoint.ServiceStartedAt,
+        };
+        _ = SaveSettingsAsync();
+    }
+
     public async Task<string> EnsureDshLocalUrlAsync(DshEndpoint endpoint)
     {
         var tunnelId = endpoint.TunnelId;

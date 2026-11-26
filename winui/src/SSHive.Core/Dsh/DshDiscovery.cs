@@ -20,6 +20,12 @@ public sealed class DshEndpoint
     /// <summary>复用的/新建的隧道本地端口。</summary>
     public int? LocalPort { get; set; }
 
+    /// <summary>dsh-web 本次启动时间（journal 轮转时用于判断缓存 token 是否仍有效）。</summary>
+    public string? ServiceStartedAt { get; set; }
+
+    /// <summary>地址来自本地缓存（journal 里已取不到）。</summary>
+    public bool FromCache { get; set; }
+
     /// <summary>匹配/新建的隧道 id（用于确认隧道确实在跑）。</summary>
     public string? TunnelId { get; set; }
 
@@ -55,6 +61,10 @@ public static class DshDiscovery
     public const string ActiveCommand =
         "XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-active dsh-web";
 
+    /// <summary>dsh-web 本次启动时间（systemd 输出原样字符串）。</summary>
+    public const string StartTimeCommand =
+        "XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user show dsh-web -p ActiveEnterTimestamp --value 2>/dev/null";
+
     private static readonly Regex UrlPattern = new(
         @"http://\S*token=[A-Za-z0-9_-]+",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -80,11 +90,23 @@ public static class DshDiscovery
                 return null;
             }
 
-            var output = await session.RunCommandAsync(JournalCommand, ct: ct).ConfigureAwait(false);
+            var startedAt = (await session.RunCommandAsync(StartTimeCommand, ct: ct).ConfigureAwait(false)).Trim();
+
+            // 先按服务启动时间取（避免全量日志被轮转），取不到再退回全量
+            var output = await session.RunCommandAsync(JournalSinceStartCommand, ct: ct).ConfigureAwait(false);
             var url = ExtractUrl(output);
             if (url is null)
             {
-                LogBus.Instance.Debug("DSH", $"{serverName}: 日志中未找到 dsh-web 地址");
+                output = await session.RunCommandAsync(JournalCommand, ct: ct).ConfigureAwait(false);
+                url = ExtractUrl(output);
+            }
+
+            if (url is null)
+            {
+                LogBus.Instance.Warn(
+                    "DSH",
+                    $"{serverName}: dsh-web 正在运行，但 journal 中找不到带 token 的地址" +
+                    "（启动日志可能已被轮转）。在服务器上重启 dsh-web 后会重新打印一条。");
                 return null;
             }
 
@@ -93,6 +115,7 @@ public static class DshDiscovery
                 ServerId = session.Server.Id,
                 ServerName = serverName,
                 RawUrl = url,
+                ServiceStartedAt = string.IsNullOrWhiteSpace(startedAt) ? null : startedAt,
             };
             LogBus.Instance.Info(
                 "DSH",
@@ -117,6 +140,12 @@ public static class DshDiscovery
 
         return Uri.TryCreate(matches[^1].Value, UriKind.Absolute, out var uri) ? uri : null;
     }
+
+    /// <summary>缓存的 token 是否仍有效：只有服务启动时间完全一致才成立。</summary>
+    public static bool CacheMatches(string? cachedStart, string? currentStart) =>
+        !string.IsNullOrWhiteSpace(cachedStart) &&
+        !string.IsNullOrWhiteSpace(currentStart) &&
+        string.Equals(cachedStart.Trim(), currentStart.Trim(), StringComparison.Ordinal);
 
     /// <summary>主机名是否为回环地址。</summary>
     public static bool IsLoopbackHost(string host)

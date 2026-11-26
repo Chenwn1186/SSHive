@@ -101,7 +101,7 @@ public sealed partial class NewWebTabDialog : ContentDialog
                     continue;
                 }
 
-                var endpoint = await DshDiscovery.FetchAsync(ssh, server.DisplayName);
+                var endpoint = await state.DiscoverDshAsync(ssh, server.DisplayName);
                 if (endpoint is not null)
                 {
                     state.MatchExistingTunnel(endpoint);
@@ -122,8 +122,10 @@ public sealed partial class NewWebTabDialog : ContentDialog
                 {
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     Content = endpoint.TunnelReady
-                        ? $"{endpoint.ServerName}　就绪 · 127.0.0.1:{endpoint.LocalPort}"
-                        : $"{endpoint.ServerName}　需转发端口 {endpoint.Port}（点击自动建立）",
+                        ? $"{endpoint.ServerName}　就绪 · 127.0.0.1:{endpoint.LocalPort}" +
+                          (endpoint.FromCache ? "（缓存）" : string.Empty)
+                        : $"{endpoint.ServerName}　需转发端口 {endpoint.Port}（点击自动建立）" +
+                          (endpoint.FromCache ? "（缓存）" : string.Empty),
                 };
                 button.Click += async (_, _) => await OpenEndpointAsync(endpoint, button);
                 EndpointPanel.Children.Add(button);

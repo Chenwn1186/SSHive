@@ -27,6 +27,10 @@ public sealed class Preferences
     [JsonPropertyName("viewerFontKey")]
     public string? ViewerFontKey { get; set; }
 
+    /// <summary>每个服务器最后一次成功获取的 dsh-web 地址（journal 轮转时兜底）。</summary>
+    [JsonPropertyName("dshUrlCache")]
+    public Dictionary<string, DshUrlCacheEntry> DshUrlCache { get; set; } = new();
+
     /// <summary>用户选择"忽略此版本"的版本号（自动更新检查会跳过它）。</summary>
     [JsonPropertyName("skippedVersion")]
     public string? SkippedVersion { get; set; }
@@ -103,4 +107,17 @@ public sealed class WebSessionState
 
     [JsonPropertyName("tunnelId")]
     public string? TunnelId { get; set; }
+}
+
+/// <summary>dsh-web 地址缓存：只有服务启动时间没变，token 才仍然有效。</summary>
+public sealed class DshUrlCacheEntry
+{
+    [JsonPropertyName("url")]
+    public string Url { get; set; } = string.Empty;
+
+    [JsonPropertyName("serviceStartedAt")]
+    public string ServiceStartedAt { get; set; } = string.Empty;
+
+    [JsonPropertyName("savedAt")]
+    public DateTimeOffset SavedAt { get; set; } = DateTimeOffset.Now;
 }
