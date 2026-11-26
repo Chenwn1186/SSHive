@@ -37,8 +37,8 @@ $dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe"
 
 产物：`winui\src\SSHive.App\bin\<Config>\net10.0-windows10.0.19041.0\win-x64\sshive.exe`
 
-文件下载：点击下载后弹出应用内"下载到本地"对话框确认目标文件夹（默认上次使用的目录），
-不使用系统另存为/文件夹选择器——unpackaged WinUI 下它们会出现"点保存返回 null"甚至 combase 闪退。
+文件下载：使用系统"另存为/选择文件夹"对话框（Windows App SDK 的 Storage.Pickers，按 WindowId 初始化），
+记住上次使用的目录；旧的 Windows.Storage.Pickers 在 unpackaged 下会 combase E_INVALIDARG 闪退，已弃用。
 
 发布与更新流程见 [`docs/RELEASE.md`](RELEASE.md)。
 

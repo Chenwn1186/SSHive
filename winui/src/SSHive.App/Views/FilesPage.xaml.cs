@@ -670,6 +670,7 @@ public sealed partial class FilesPage : UserControl
             if (!string.IsNullOrEmpty(download) && _rowByPath.TryGetValue(download, out var downloadRow))
             {
                 // 选择器的 COM 调用必须在 UI 线程
+                await Task.Delay(2500);
                 var completion = new TaskCompletionSource();
                 DispatcherQueue.TryEnqueue(async () =>
                 {
@@ -1145,31 +1146,30 @@ public sealed partial class FilesPage : UserControl
 
     private async Task DownloadFileAsync(FileTreeRow row)
     {
-        var folder = await PromptDownloadFolderAsync(row.Name);
-        if (folder is null)
+        string? target;
+        try
+        {
+            target = await Pickers.PickSaveFileAsync(
+                row.Name,
+                AppState.Instance.Preferences.DownloadDirectory);
+        }
+        catch (Exception ex)
+        {
+            LogBus.Instance.Warn("Files", $"另存为对话框失败：{ex}");
+            await MessageAsync("无法打开另存为对话框", ex.Message);
+            return;
+        }
+
+        if (string.IsNullOrEmpty(target))
         {
             return;
         }
 
-        var target = Path.Combine(folder, row.Name);
-        if (File.Exists(target))
+        if (!string.IsNullOrEmpty(Path.GetDirectoryName(target)))
         {
-            var overwrite = new ContentDialog
-            {
-                Title = "文件已存在",
-                Content = target,
-                PrimaryButtonText = "覆盖",
-                CloseButtonText = "取消",
-                DefaultButton = ContentDialogButton.Close,
-                XamlRoot = XamlRoot,
-            };
-            if (await overwrite.ShowAsync() != ContentDialogResult.Primary)
-            {
-                return;
-            }
+            RememberDownloadLocation(Path.GetDirectoryName(target));
         }
 
-        RememberDownloadLocation(folder);
         await RunFileDownloadAsync(row, target);
     }
 
@@ -1230,8 +1230,19 @@ public sealed partial class FilesPage : UserControl
 
     private async Task DownloadDirectoryAsync(FileTreeRow row)
     {
-        var root = await PromptDownloadFolderAsync(row.Name);
-        if (root is null)
+        string? root;
+        try
+        {
+            root = await Pickers.PickFolderAsync(AppState.Instance.Preferences.DownloadDirectory);
+        }
+        catch (Exception ex)
+        {
+            LogBus.Instance.Warn("Files", $"选择文件夹失败：{ex}");
+            await MessageAsync("无法打开文件夹对话框", ex.Message);
+            return;
+        }
+
+        if (string.IsNullOrEmpty(root))
         {
             return;
         }
@@ -1279,69 +1290,6 @@ public sealed partial class FilesPage : UserControl
         {
             await showing;
         }
-    }
-
-    /// <summary>
-    /// 询问下载目录：用应用内对话框而不是系统选择器。
-    /// 系统 FileSavePicker 在 unpackaged WinUI 里会出现"点保存后返回 null"，
-    /// FolderPicker 也可能挂起；这里直接让用户填写/确认目录，稳定且可记忆。
-    /// </summary>
-    private async Task<string?> PromptDownloadFolderAsync(string fileName)
-    {
-        var current = AppState.Instance.Preferences.DownloadDirectory;
-        if (string.IsNullOrWhiteSpace(current))
-        {
-            current = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                "Downloads");
-        }
-
-        var box = new TextBox
-        {
-            Text = current,
-            Header = "保存到文件夹",
-            PlaceholderText = @"例如 D:\Downloads",
-        };
-        var hint = new TextBlock
-        {
-            Text = $"文件名：{fileName}",
-            Opacity = 0.7,
-            FontSize = 12,
-        };
-
-        var dialog = new ContentDialog
-        {
-            Title = "下载到本地",
-            Content = new StackPanel { Spacing = 8, Children = { box, hint } },
-            PrimaryButtonText = "下载",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = XamlRoot,
-        };
-
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return null;
-        }
-
-        var folder = box.Text?.Trim();
-        if (string.IsNullOrWhiteSpace(folder))
-        {
-            return null;
-        }
-
-        try
-        {
-            Directory.CreateDirectory(folder);
-        }
-        catch (Exception ex)
-        {
-            await MessageAsync("无法使用该目录", ex.Message);
-            return null;
-        }
-
-        RememberDownloadLocation(folder);
-        return folder;
     }
 
     private void RememberDownloadLocation(string? directory)
