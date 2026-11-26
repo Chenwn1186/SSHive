@@ -41,6 +41,14 @@ public static class DshDiscovery
         "journalctl --user -u dsh-web --no-pager 2>/dev/null | grep -oE 'http://[^ ]*token=[A-Za-z0-9_-]+' | tail -1";
 
     /// <summary>
+    /// 只查本次启动之后的日志（ActiveEnterTimestamp 起点）。
+    /// dsh-web 长期不重启时，启动时打印的 token 地址会被 journal 轮转掉；按启动时间取范围更稳。
+    /// </summary>
+    public const string JournalSinceStartCommand =
+        "journalctl --user -u dsh-web --no-pager --since \"$(XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user show dsh-web -p ActiveEnterTimestamp --value)\" 2>/dev/null " +
+        "| grep -oE 'http://[^ ]*token=[A-Za-z0-9_-]+' | tail -1";
+
+    /// <summary>
     /// dsh-web 是否正在运行：journal 里永远留着上一次启动的地址，
     /// 服务停了也照样能 grep 到，必须先确认 active。
     /// </summary>

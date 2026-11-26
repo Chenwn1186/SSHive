@@ -111,7 +111,7 @@ public sealed partial class NewWebTabDialog : ContentDialog
 
             if (found.Count == 0)
             {
-                HintText.Text = "未找到地址（dsh-web 未运行，或日志中暂无带 token 的地址）";
+                HintText.Text = "未找到地址（dsh-web 未运行；或 journal 里启动时打印的 token 已被轮转——在服务器重启 dsh-web 后重试）";
                 return;
             }
 

@@ -96,4 +96,12 @@ public sealed class DshAndPathTests
     {
         Assert.Equal(expected, SftpBrowser.NameOf(path));
     }
+
+
+    [Fact]
+    public void 启动时间查询命令按服务启动时间取日志()
+    {
+        Assert.Contains("ActiveEnterTimestamp", DshDiscovery.JournalSinceStartCommand);
+        Assert.Contains("token=", DshDiscovery.JournalSinceStartCommand);
+    }
 }
