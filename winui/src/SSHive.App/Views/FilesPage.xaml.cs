@@ -694,34 +694,61 @@ public sealed partial class FilesPage : UserControl
 
     private async Task NavigateToAsync(string path)
     {
-        if (_nodesByPath.TryGetValue(path, out var node))
+        if (_root is null || _browser is null)
         {
-            await LoadChildrenAsync(node, expand: true);
-            SelectPath(path);
+            StatusText.Text = "服务器未连接";
             return;
         }
 
-        if (_root is null)
+        var normalized = string.IsNullOrEmpty(path) ? "/" : path;
+        if (normalized != "/")
         {
+            normalized = "/" + normalized.Trim('/');
+        }
+
+        if (normalized == "/")
+        {
+            await EnsureDirectoryExpandedAsync(_root);
+            SelectPath("/");
             return;
         }
 
         var current = _root;
-        foreach (var part in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        await EnsureDirectoryExpandedAsync(current);
+
+        foreach (var part in normalized.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
-            await LoadChildrenAsync(current, expand: true);
-            var next = current.Children.FirstOrDefault(c =>
-                c.IsDirectory && string.Equals(c.Name, part, StringComparison.Ordinal));
+            var next = current.Children.FirstOrDefault(child =>
+                child.IsDirectory && string.Equals(child.Name, part, StringComparison.Ordinal));
             if (next is null)
             {
+                StatusText.Text = $"路径不存在：{normalized}";
                 return;
             }
 
             current = next;
+            await EnsureDirectoryExpandedAsync(current);
         }
 
-        await LoadChildrenAsync(current, expand: true);
         SelectPath(current.Path);
+    }
+
+    /// <summary>确保目录已加载并展开（路径跳转时父级可能处于折叠或正在加载状态）。</summary>
+    private async Task EnsureDirectoryExpandedAsync(Node node)
+    {
+        for (var i = 0; i < 100 && node.Loading; i++)
+        {
+            await Task.Delay(50);
+        }
+
+        if (!node.Loaded)
+        {
+            await LoadChildrenAsync(node, expand: true);
+        }
+        else if (!node.Expanded)
+        {
+            Expand(node);
+        }
     }
 
     private void SelectPath(string path)
