@@ -133,6 +133,10 @@
                                 Click="OnMenuTerminalClick"
                                 Text="在此处打开终端" />
                             <MenuFlyoutItem
+                                x:Name="MenuUpload"
+                                Click="OnMenuUploadClick"
+                                Text="上传文件…" />
+                            <MenuFlyoutItem
                                 x:Name="MenuDownload"
                                 Click="OnMenuDownloadClick"
                                 Text="下载到本地" />
@@ -226,12 +230,52 @@
                     Background="{ThemeResource LayerFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
                     BorderThickness="0,0,0,1">
-                    <ScrollViewer
-                        HorizontalScrollBarVisibility="Auto"
-                        HorizontalScrollMode="Enabled"
-                        VerticalScrollMode="Disabled">
-                        <StackPanel x:Name="TabStrip" Orientation="Horizontal" Spacing="2" />
-                    </ScrollViewer>
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ScrollViewer
+                            HorizontalScrollBarVisibility="Auto"
+                            HorizontalScrollMode="Enabled"
+                            VerticalScrollMode="Disabled">
+                            <StackPanel x:Name="TabStrip" Orientation="Horizontal" Spacing="2" />
+                        </ScrollViewer>
+                        <StackPanel
+                            x:Name="PreviewActions"
+                            Grid.Column="1"
+                            Orientation="Horizontal"
+                            Spacing="2"
+                            VerticalAlignment="Center"
+                            Visibility="Collapsed">
+                            <Button
+                                x:Name="PreviewRefreshButton"
+                                Height="28"
+                                Padding="8,2"
+                                AutomationProperties.AutomationId="PreviewRefreshButton"
+                                AutomationProperties.Name="刷新当前文件"
+                                Click="OnRefreshPreviewClick"
+                                ToolTipService.ToolTip="重新读取当前文件">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon FontSize="12" Glyph="&#xE72C;" />
+                                    <TextBlock FontSize="12" Text="刷新" />
+                                </StackPanel>
+                            </Button>
+                            <Button
+                                x:Name="PreviewDownloadButton"
+                                Height="28"
+                                Padding="8,2"
+                                AutomationProperties.AutomationId="PreviewDownloadButton"
+                                AutomationProperties.Name="下载当前文件"
+                                Click="OnDownloadPreviewClick"
+                                ToolTipService.ToolTip="下载当前打开的文件">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon FontSize="12" Glyph="&#xE896;" />
+                                    <TextBlock FontSize="12" Text="下载" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
                 </Border>
 
                 <Border

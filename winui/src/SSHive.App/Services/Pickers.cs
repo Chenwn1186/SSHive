@@ -41,6 +41,29 @@ public static class Pickers
         return string.IsNullOrEmpty(result?.Path) ? null : result.Path;
     }
 
+    /// <summary>“打开文件”对话框（多选）；返回本地文件完整路径，用户取消返回空列表。</summary>
+    public static async Task<IReadOnlyList<string>> PickFilesAsync()
+    {
+        var picker = new FileOpenPicker(WindowId())
+        {
+            SuggestedStartLocation = PickerLocationId.Downloads,
+        };
+        picker.FileTypeFilter.Add("*");
+
+        var results = await picker.PickMultipleFilesAsync();
+        if (results is null)
+        {
+            return Array.Empty<string>();
+        }
+
+        var paths = results
+            .Select(r => r.Path)
+            .Where(p => !string.IsNullOrEmpty(p))
+            .ToList();
+        LogBus.Instance.Debug("Files", $"选择上传文件：{paths.Count} 个");
+        return paths;
+    }
+
     /// <summary>“选择文件夹”对话框；返回目录路径，用户取消返回 null。</summary>
     public static async Task<string?> PickFolderAsync(string? suggestedFolder)
     {

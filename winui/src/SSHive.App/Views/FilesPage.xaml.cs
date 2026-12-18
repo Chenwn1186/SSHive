@@ -98,7 +98,7 @@ public sealed partial class FilesPage : UserControl
 
         public required string Title { get; init; }
 
-        public required UIElement Content { get; init; }
+        public required UIElement Content { get; set; }
     }
 
     private readonly ObservableCollection<FileTreeRow> _rows = new();
@@ -406,39 +406,32 @@ public sealed partial class FilesPage : UserControl
 
     private void InsertChildRows(Node node)
     {
-        var parentIndex = IndexOfRow(node.Path);
-        if (parentIndex < 0 || !node.Expanded)
+        if (!node.Expanded)
         {
             return;
         }
 
-        var insertAt = parentIndex + 1;
+        var insertAt = IndexOfRow(node.Path);
+        if (insertAt < 0)
+        {
+            return;
+        }
+
+        InsertSubtreeRows(node, insertAt + 1);
+    }
+
+    private int InsertSubtreeRows(Node node, int insertAt)
+    {
         foreach (var child in node.Children)
         {
-            if (insertAt < _rows.Count && _rowByPath.TryGetValue(child.Path, out var existing))
-            {
-                var existingIndex = _rows.IndexOf(existing);
-                if (existingIndex >= 0)
-                {
-                    insertAt = existingIndex + 1;
-                    continue;
-                }
-            }
-
             _rows.Insert(insertAt++, CreateRow(child));
             if (child.Expanded && child.Children.Count > 0)
             {
-                InsertChildRows(child);
-                insertAt = IndexOfRow(child.Path) + 1;
-                foreach (var grandChild in child.Children)
-                {
-                    if (_rowByPath.ContainsKey(grandChild.Path))
-                    {
-                        insertAt = Math.Max(insertAt, IndexOfRow(grandChild.Path) + 1);
-                    }
-                }
+                insertAt = InsertSubtreeRows(child, insertAt);
             }
         }
+
+        return insertAt;
     }
 
     private void RemoveChildRows(Node node)
@@ -696,6 +689,9 @@ public sealed partial class FilesPage : UserControl
     // 预览
     // ---------------------------------------------------------------------
 
+    private PreviewTab? ActiveTab =>
+        _activeTab >= 0 && _activeTab < _tabs.Count ? _tabs[_activeTab] : null;
+
     private async Task OpenPreviewAsync(string path, string name)
     {
         if (_browser is null)
@@ -710,90 +706,9 @@ public sealed partial class FilesPage : UserControl
             return;
         }
 
-        var extension = Path.GetExtension(name).ToLowerInvariant();
         try
         {
-            FrameworkElement content;
-            if (extension is ".md" or ".markdown")
-            {
-                var (bytes, truncated) = await _browser.ReadAsync(path, TextPreviewLimit);
-                var text = TextDecoder.Decode(bytes) + (truncated ? "\n\n…（文件过大，已截断）" : string.Empty);
-                var viewer = new MarkdownViewer();
-                await viewer.LoadAsync(text, IsDarkTheme());
-                content = viewer;
-            }
-            else if (IsImage(extension))
-            {
-                var (bytes, _) = await _browser.ReadAsync(path, ImagePreviewLimit);
-                var bitmap = new BitmapImage();
-                using (var stream = new MemoryStream(bytes))
-                {
-                    await bitmap.SetSourceAsync(stream.AsRandomAccessStream());
-                }
-
-                content = new ScrollViewer
-                {
-                    Content = new Image
-                    {
-                        Source = bitmap,
-                        Stretch = Stretch.Uniform,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center,
-                    },
-                };
-            }
-            else
-            {
-                var (bytes, truncated) = await _browser.ReadAsync(path, TextPreviewLimit);
-                var text = TextDecoder.Decode(bytes);
-                if (text.Contains('\0'))
-                {
-                    content = new TextBlock
-                    {
-                        Text = "二进制文件，无法预览。可用「下载」保存到本地。",
-                        Margin = new Thickness(16),
-                        Foreground = GetBrush("TextFillColorSecondaryBrush", Colors.Gray),
-                    };
-                }
-                else
-                {
-                    var note = truncated ? Environment.NewLine + Environment.NewLine + "…（文件过大，已截断）" : string.Empty;
-                    var dark = IsDarkTheme();
-                    var highlighted = CodeHighlighting.IsSupported(extension)
-                        ? await Task.Run(() => CodeHighlighting.Highlight(text + note, extension, dark))
-                        : null;
-
-                    if (highlighted is not null)
-                    {
-                        var code = new NativeCodeViewer();
-                        code.ApplySettings(
-                            AppState.Instance.Preferences.ViewerFontFamily,
-                            AppState.Instance.Preferences.ViewerFontSize,
-                            AppState.Instance.Preferences.ViewerLineHeight,
-                            AppState.Instance.Preferences.ViewerCharacterSpacing,
-                            AppState.Instance.Preferences.ViewerWordWrap);
-                        code.SetContent(highlighted);
-                        AutomationProperties.SetAutomationId(code, "FilePreviewCode");
-                        content = code;
-                    }
-                    else
-                    {
-                        var viewer = new TextViewer();
-                        viewer.ApplySettings(
-                            AppState.Instance.Preferences.ViewerFontFamily,
-                            AppState.Instance.Preferences.ViewerFontSize,
-                            AppState.Instance.Preferences.ViewerLineHeight,
-                            AppState.Instance.Preferences.ViewerCharacterSpacing,
-                            AppState.Instance.Preferences.ViewerWordWrap);
-                        viewer.SetText(text + note);
-                        AutomationProperties.SetAutomationId(viewer, "FilePreviewText");
-                        content = viewer;
-                    }
-                }
-            }
-
-            content.HorizontalAlignment = HorizontalAlignment.Stretch;
-            content.VerticalAlignment = VerticalAlignment.Stretch;
+            var content = await BuildPreviewContentAsync(path, name);
             content.Visibility = Visibility.Collapsed;
             PreviewArea.Children.Add(content);
             _tabs.Add(new PreviewTab { Path = path, Title = name, Content = content });
@@ -808,6 +723,150 @@ public sealed partial class FilesPage : UserControl
             LogBus.Instance.Error("Files", $"预览失败 {path}: {ex.Message}");
             StatusText.Text = $"预览失败：{ex.Message}";
         }
+    }
+
+    private async Task<FrameworkElement> BuildPreviewContentAsync(string path, string name)
+    {
+        if (_browser is null)
+        {
+            throw new InvalidOperationException("未连接服务器");
+        }
+
+        var extension = Path.GetExtension(name).ToLowerInvariant();
+        FrameworkElement content;
+        if (extension is ".md" or ".markdown")
+        {
+            var (bytes, truncated) = await _browser.ReadAsync(path, TextPreviewLimit);
+            var text = TextDecoder.Decode(bytes) + (truncated ? "\n\n…（文件过大，已截断）" : string.Empty);
+            var viewer = new MarkdownViewer();
+            await viewer.LoadAsync(text, IsDarkTheme());
+            content = viewer;
+        }
+        else if (IsImage(extension))
+        {
+            var (bytes, _) = await _browser.ReadAsync(path, ImagePreviewLimit);
+            var bitmap = new BitmapImage();
+            using (var stream = new MemoryStream(bytes))
+            {
+                await bitmap.SetSourceAsync(stream.AsRandomAccessStream());
+            }
+
+            content = new ScrollViewer
+            {
+                Content = new Image
+                {
+                    Source = bitmap,
+                    Stretch = Stretch.Uniform,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+            };
+        }
+        else
+        {
+            var (bytes, truncated) = await _browser.ReadAsync(path, TextPreviewLimit);
+            var text = TextDecoder.Decode(bytes);
+            if (text.Contains('\0'))
+            {
+                content = new TextBlock
+                {
+                    Text = "二进制文件，无法预览。可用「下载」保存到本地。",
+                    Margin = new Thickness(16),
+                    Foreground = GetBrush("TextFillColorSecondaryBrush", Colors.Gray),
+                };
+            }
+            else
+            {
+                var note = truncated ? Environment.NewLine + Environment.NewLine + "…（文件过大，已截断）" : string.Empty;
+                var dark = IsDarkTheme();
+                var highlighted = CodeHighlighting.IsSupported(extension)
+                    ? await Task.Run(() => CodeHighlighting.Highlight(text + note, extension, dark))
+                    : null;
+
+                if (highlighted is not null)
+                {
+                    var code = new NativeCodeViewer();
+                    code.ApplySettings(
+                        AppState.Instance.Preferences.ViewerFontFamily,
+                        AppState.Instance.Preferences.ViewerFontSize,
+                        AppState.Instance.Preferences.ViewerLineHeight,
+                        AppState.Instance.Preferences.ViewerCharacterSpacing,
+                        AppState.Instance.Preferences.ViewerWordWrap);
+                    code.SetContent(highlighted);
+                    AutomationProperties.SetAutomationId(code, "FilePreviewCode");
+                    content = code;
+                }
+                else
+                {
+                    var viewer = new TextViewer();
+                    viewer.ApplySettings(
+                        AppState.Instance.Preferences.ViewerFontFamily,
+                        AppState.Instance.Preferences.ViewerFontSize,
+                        AppState.Instance.Preferences.ViewerLineHeight,
+                        AppState.Instance.Preferences.ViewerCharacterSpacing,
+                        AppState.Instance.Preferences.ViewerWordWrap);
+                    viewer.SetText(text + note);
+                    AutomationProperties.SetAutomationId(viewer, "FilePreviewText");
+                    content = viewer;
+                }
+            }
+        }
+
+        content.HorizontalAlignment = HorizontalAlignment.Stretch;
+        content.VerticalAlignment = VerticalAlignment.Stretch;
+        return content;
+    }
+
+    private async void OnRefreshPreviewClick(object sender, RoutedEventArgs e)
+    {
+        var tab = ActiveTab;
+        if (tab is null || _browser is null)
+        {
+            return;
+        }
+
+        PreviewRefreshButton.IsEnabled = false;
+        try
+        {
+            var content = await BuildPreviewContentAsync(tab.Path, tab.Title);
+            if (!_tabs.Contains(tab))
+            {
+                return;
+            }
+
+            var old = tab.Content;
+            content.Visibility = Visibility.Visible;
+            PreviewArea.Children.Remove(old);
+            PreviewArea.Children.Add(content);
+            tab.Content = content;
+            SyncPreviewVisibility();
+            StatusText.Text = $"已刷新 {tab.Title}";
+        }
+        catch (Exception ex)
+        {
+            LogBus.Instance.Error("Files", $"刷新预览失败 {tab.Path}: {ex.Message}");
+            StatusText.Text = $"刷新失败：{ex.Message}";
+            await MessageAsync("刷新失败", ex.Message);
+        }
+        finally
+        {
+            PreviewRefreshButton.IsEnabled = true;
+        }
+    }
+
+    private async void OnDownloadPreviewClick(object sender, RoutedEventArgs e)
+    {
+        if (ActiveTab is not { } tab)
+        {
+            return;
+        }
+
+        await DownloadRowAsync(new FileTreeRow
+        {
+            Name = tab.Title,
+            Path = tab.Path,
+            IsDirectory = false,
+        });
     }
 
     private void UpdateTabStrip()
@@ -860,6 +919,10 @@ public sealed partial class FilesPage : UserControl
             chip.PointerPressed += (_, _) => ActivateTab(index);
             TabStrip.Children.Add(chip);
         }
+
+        PreviewActions.Visibility = _tabs.Count > 0 && _activeTab >= 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private void ActivateTab(int index)
@@ -918,17 +981,27 @@ public sealed partial class FilesPage : UserControl
                 : SftpBrowser.ParentOf(node.Path)
             : "/";
 
-    private void OnRefreshClick(object sender, RoutedEventArgs e)
+    private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        if (SelectedNode is { IsDirectory: true } node)
+        var target = SelectedNode;
+        if (target is { IsDirectory: false } file &&
+            _nodesByPath.TryGetValue(SftpBrowser.ParentOf(file.Path), out var parent) &&
+            parent.IsDirectory)
         {
-            RefreshNode(node);
-            return;
+            target = parent;
         }
 
-        if (_root is not null)
+        if (target is null && ActiveTab is { } tab &&
+            _nodesByPath.TryGetValue(SftpBrowser.ParentOf(tab.Path), out var tabParent) &&
+            tabParent.IsDirectory)
         {
-            RefreshNode(_root);
+            target = tabParent;
+        }
+
+        target ??= _root;
+        if (target is { IsDirectory: true })
+        {
+            await RefreshNodeAsync(target);
         }
     }
 
@@ -1085,9 +1158,11 @@ public sealed partial class FilesPage : UserControl
         }
 
         MenuTerminal.IsEnabled = row is not null;
+        MenuUpload.IsEnabled = row is not null && _browser is not null;
         MenuDownload.IsEnabled = row is not null;
         if (row is not null)
         {
+            MenuUpload.Text = row.IsDirectory ? "上传文件到此处…" : "上传文件到所在目录…";
             MenuDownload.Text = row.IsDirectory ? "下载文件夹到本地" : "下载文件到本地";
         }
     }
@@ -1110,6 +1185,145 @@ public sealed partial class FilesPage : UserControl
             await DownloadRowAsync(row);
         }
     }
+    private async void OnMenuUploadClick(object sender, RoutedEventArgs e)
+    {
+        if (_contextRow is { } row)
+        {
+            var directory = row.IsDirectory ? row.Path : SftpBrowser.ParentOf(row.Path);
+            await UploadToDirectoryAsync(directory);
+        }
+    }
+
+    private async Task UploadToDirectoryAsync(string directory)
+    {
+        if (_browser is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<string> files;
+        try
+        {
+            files = await Pickers.PickFilesAsync();
+        }
+        catch (Exception ex)
+        {
+            LogBus.Instance.Warn("Files", $"选择上传文件失败：{ex}");
+            await MessageAsync("无法打开文件选择对话框", ex.Message);
+            return;
+        }
+
+        if (files.Count == 0)
+        {
+            return;
+        }
+
+        HashSet<string> existingNames;
+        try
+        {
+            var entries = await _browser.ListAsync(directory);
+            existingNames = entries
+                .Where(entry => !entry.IsDirectory)
+                .Select(entry => entry.Name)
+                .ToHashSet(StringComparer.Ordinal);
+        }
+        catch (Exception ex)
+        {
+            await MessageAsync("上传失败", ex.Message);
+            return;
+        }
+
+        var conflicts = files
+            .Select(Path.GetFileName)
+            .Where(name => !string.IsNullOrEmpty(name) && existingNames.Contains(name!))
+            .ToList();
+        if (conflicts.Count > 0)
+        {
+            var list = string.Join(Environment.NewLine, conflicts.Take(10));
+            var more = conflicts.Count > 10
+                ? Environment.NewLine + $"… 等 {conflicts.Count} 个文件"
+                : string.Empty;
+            var confirm = new ContentDialog
+            {
+                Title = $"上传将覆盖 {conflicts.Count} 个文件",
+                Content = $"以下文件在远端已存在：{Environment.NewLine}{list}{more}",
+                PrimaryButtonText = "覆盖",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = XamlRoot,
+            };
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+            {
+                return;
+            }
+        }
+
+        var bar = new ProgressBar { Minimum = 0, Maximum = 1, Value = 0, Width = 340 };
+        var label = new TextBlock { Text = "准备上传…" };
+        var dialog = new ContentDialog
+        {
+            Title = $"上传 {files.Count} 个文件到 {directory}",
+            Content = new StackPanel { Spacing = 8, Children = { bar, label } },
+            CloseButtonText = "取消",
+            XamlRoot = XamlRoot,
+        };
+
+        using var cts = new CancellationTokenSource();
+        dialog.CloseButtonClick += (_, _) => cts.Cancel();
+        var showing = dialog.ShowAsync();
+
+        try
+        {
+            for (var i = 0; i < files.Count; i++)
+            {
+                var localPath = files[i];
+                var name = Path.GetFileName(localPath);
+                var index = i;
+                var progress = new Progress<(long Sent, long Total)>(pair =>
+                {
+                    if (pair.Total > 0)
+                    {
+                        bar.Value = (double)pair.Sent / pair.Total;
+                        label.Text = $"{index + 1}/{files.Count}  {name}  {pair.Sent * 100 / pair.Total}%";
+                    }
+                    else
+                    {
+                        label.Text = $"{index + 1}/{files.Count}  {name}";
+                    }
+                });
+
+                await _browser.UploadAsync(
+                    localPath,
+                    SftpBrowser.Join(directory, name),
+                    progress,
+                    canOverride: true,
+                    ct: cts.Token);
+            }
+
+            dialog.Hide();
+            if (_nodesByPath.TryGetValue(directory, out var node) && node.IsDirectory)
+            {
+                await RefreshNodeAsync(node);
+            }
+
+            StatusText.Text = $"已上传 {files.Count} 个文件到 {directory}";
+        }
+        catch (OperationCanceledException)
+        {
+            dialog.Hide();
+        }
+        catch (Exception ex)
+        {
+            dialog.Hide();
+            LogBus.Instance.Error("Files", $"上传失败：{ex}");
+            await MessageAsync("上传失败", ex.Message);
+        }
+        finally
+        {
+            await showing;
+        }
+    }
+
 
     private static FileTreeRow? FindRow(DependencyObject? source)
     {
@@ -1313,20 +1527,191 @@ public sealed partial class FilesPage : UserControl
     {
         if (_nodesByPath.TryGetValue(directoryPath, out var node) && node.IsDirectory)
         {
-            RefreshNode(node);
+            _ = RefreshNodeAsync(node);
         }
     }
 
-    private async void RefreshNode(Node node)
+    /// <summary>
+    /// 刷新目录但保留当前路径：保留已展开子树、选中项和滚动位置；
+    /// 只对目标节点做列表对账，不重建上层树。
+    /// </summary>
+    private async Task RefreshNodeAsync(Node node)
     {
-        node.Loaded = false;
-        node.Children.Clear();
-        if (node.Expanded)
+        if (_browser is null || !node.IsDirectory)
         {
-            RemoveChildRows(node);
+            return;
         }
 
-        await LoadChildrenAsync(node, expand: true);
+        StatusText.Text = "刷新中…";
+        try
+        {
+            var entries = await _browser.ListAsync(node.Path);
+            await RunOnUiAsync(() =>
+            {
+                var selectedPath = _selectedPath;
+                ScrollViewer? scroll = null;
+                var verticalOffset = 0.0;
+                var horizontalOffset = 0.0;
+                if (node.Expanded)
+                {
+                    scroll = FindDescendant<ScrollViewer>(TreeList);
+                    verticalOffset = scroll?.VerticalOffset ?? 0;
+                    horizontalOffset = scroll?.HorizontalOffset ?? 0;
+                }
+
+                ReconcileChildren(node, entries);
+                node.Loaded = true;
+
+                if (node.Expanded)
+                {
+                    RemoveChildRows(node);
+                    InsertChildRows(node);
+                }
+
+                var selectedStillExists = !string.IsNullOrEmpty(selectedPath) &&
+                    _rowByPath.ContainsKey(selectedPath);
+                if (!selectedStillExists && !string.IsNullOrEmpty(selectedPath))
+                {
+                    var fallback = FindVisibleAncestor(SftpBrowser.ParentOf(selectedPath));
+                    _selectedPath = fallback;
+                    if (fallback is not null)
+                    {
+                        UpdateBreadcrumb(fallback);
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(_selectedPath) &&
+                    _rowByPath.TryGetValue(_selectedPath, out var selectedRow))
+                {
+                    _suppressSelection = true;
+                    try
+                    {
+                        TreeList.SelectedItem = selectedRow;
+                    }
+                    finally
+                    {
+                        _suppressSelection = false;
+                    }
+                }
+
+                StatusText.Text = $"{entries.Count} 项";
+
+                if (node.Expanded && scroll is not null)
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        TreeList.UpdateLayout();
+                        scroll.ChangeView(horizontalOffset, verticalOffset, null, disableAnimation: true);
+                    });
+                }
+                else if (!selectedStillExists && _selectedPath is { } fallbackPath &&
+                    _rowByPath.TryGetValue(fallbackPath, out var fallbackRow))
+                {
+                    TreeList.ScrollIntoView(fallbackRow);
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            LogBus.Instance.Error("Files", $"刷新目录失败 {node.Path}: {ex.Message}");
+            await RunOnUiAsync(() => StatusText.Text = $"刷新失败：{ex.Message}");
+        }
+    }
+
+    private void ReconcileChildren(Node node, IReadOnlyList<RemoteEntry> entries)
+    {
+        var existing = new Dictionary<string, Node>(StringComparer.Ordinal);
+        foreach (var child in node.Children)
+        {
+            existing[child.Path] = child;
+        }
+
+        var children = new List<Node>(entries.Count);
+        foreach (var entry in entries)
+        {
+            var child = existing.Remove(entry.FullPath, out var found) ? found : null;
+            if (child is not null && child.IsDirectory == entry.IsDirectory)
+            {
+                children.Add(child);
+                _nodesByPath[entry.FullPath] = child;
+                continue;
+            }
+
+            if (child is not null)
+            {
+                RemoveNodeSubtree(child);
+            }
+
+            var fresh = new Node
+            {
+                Path = entry.FullPath,
+                Name = entry.Name,
+                IsDirectory = entry.IsDirectory,
+                Depth = node.Depth + 1,
+                Parent = node,
+            };
+            children.Add(fresh);
+            _nodesByPath[fresh.Path] = fresh;
+        }
+
+        foreach (var removed in existing.Values)
+        {
+            RemoveNodeSubtree(removed);
+        }
+
+        node.Children.Clear();
+        node.Children.AddRange(children);
+    }
+
+    private void RemoveNodeSubtree(Node node)
+    {
+        _nodesByPath.Remove(node.Path);
+        foreach (var child in node.Children)
+        {
+            RemoveNodeSubtree(child);
+        }
+    }
+
+    private string? FindVisibleAncestor(string path)
+    {
+        var current = path;
+        while (!string.IsNullOrEmpty(current))
+        {
+            if (_rowByPath.ContainsKey(current))
+            {
+                return current;
+            }
+
+            if (current == "/")
+            {
+                break;
+            }
+
+            current = SftpBrowser.ParentOf(current);
+        }
+
+        return null;
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root) where T : DependencyObject
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                return match;
+            }
+
+            var nested = FindDescendant<T>(child);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+
+        return null;
     }
 
     // ---------------------------------------------------------------------

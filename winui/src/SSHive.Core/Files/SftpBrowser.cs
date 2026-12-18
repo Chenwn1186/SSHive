@@ -186,6 +186,26 @@ public sealed class SftpBrowser
         return result;
     }
 
+    /// <summary>上传本地文件到远端（带进度、可取消）。</summary>
+    public async Task UploadAsync(
+        string localPath,
+        string remotePath,
+        IProgress<(long Sent, long Total)>? progress = null,
+        bool canOverride = true,
+        CancellationToken ct = default)
+    {
+        var sftp = await _session.GetSftpAsync(ct).ConfigureAwait(false);
+        var total = new FileInfo(localPath).Length;
+        var reporter = progress is null
+            ? null
+            : new Progress<UploadFileProgressReport>(report =>
+                progress.Report(((long)report.TotalBytesUploaded, total)));
+
+        await using var stream = File.OpenRead(localPath);
+        await sftp.UploadFileAsync(stream, remotePath, canOverride, reporter!, ct).ConfigureAwait(false);
+        LogBus.Instance.Info("Files", $"已上传 {localPath} → {remotePath}");
+    }
+
     /// <summary>读取文本预览（最多 <paramref name="maxBytes"/> 字节，超出部分截断）。</summary>
     public async Task<(byte[] Bytes, bool Truncated)> ReadAsync(
         string remotePath,
