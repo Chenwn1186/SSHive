@@ -186,6 +186,23 @@ public sealed class SftpBrowser
         return result;
     }
 
+    /// <summary>确保远端目录存在（逐级创建缺失的目录）。</summary>
+    public async Task EnsureDirectoryAsync(string path, CancellationToken ct = default)
+    {
+        var sftp = await _session.GetSftpAsync(ct).ConfigureAwait(false);
+        var current = string.Empty;
+        foreach (var part in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            current += "/" + part;
+            var directory = current;
+            var exists = await Task.Run(() => sftp.Exists(directory), ct).ConfigureAwait(false);
+            if (!exists)
+            {
+                await Task.Run(() => sftp.CreateDirectory(directory), ct).ConfigureAwait(false);
+            }
+        }
+    }
+
     /// <summary>上传本地文件到远端（带进度、可取消）。</summary>
     public async Task UploadAsync(
         string localPath,

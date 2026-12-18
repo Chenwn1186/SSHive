@@ -4,6 +4,33 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:SSHive.App.Controls">
 
+    <UserControl.Resources>
+        <DataTemplate x:Key="UploadItemTemplate">
+            <Grid Padding="0,4" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock
+                        Text="{Binding RemotePath}"
+                        FontSize="11"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        TextTrimming="CharacterEllipsis" />
+                    <ProgressBar Height="3" Maximum="1" Value="{Binding Progress}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Status}" />
+                    <TextBlock
+                        Text="{Binding Detail}"
+                        FontSize="11"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -151,7 +178,13 @@
                     </ListView.ItemContainerStyle>
                     <ListView.ItemTemplate>
                         <DataTemplate>
-                            <Grid Height="26" Padding="{Binding Indent}">
+                            <Grid
+                                Height="26"
+                                Padding="{Binding Indent}"
+                                Background="Transparent"
+                                AllowDrop="True"
+                                DragOver="OnTreeRowDragOver"
+                                Drop="OnTreeRowDrop">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="18" />
                                     <ColumnDefinition Width="20" />
@@ -307,5 +340,41 @@
                 </Grid>
             </Grid>
         </Grid>
+
+        <Button
+            x:Name="UploadCapsule"
+            Grid.RowSpan="2"
+            Canvas.ZIndex="10"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Height="38"
+            Margin="0,0,24,24"
+            Padding="14,0"
+            CornerRadius="19"
+            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            Click="OnUploadCapsuleClick"
+            Visibility="Collapsed">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <ProgressRing
+                    x:Name="UploadCapsuleRing"
+                    Width="16"
+                    Height="16"
+                    IsActive="False"
+                    Visibility="Collapsed" />
+                <FontIcon
+                    x:Name="UploadCapsuleIcon"
+                    FontSize="14"
+                    Glyph="&#xE73E;"
+                    Visibility="Collapsed" />
+                <TextBlock
+                    x:Name="UploadCapsuleText"
+                    MaxWidth="380"
+                    VerticalAlignment="Center"
+                    FontSize="12.5"
+                    TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+        </Button>
     </Grid>
 </UserControl>

@@ -15,6 +15,8 @@ using SSHive.Core.Files;
 using SSHive.Core.Logging;
 using SSHive.Core.Models;
 using SSHive.Core.Text;
+using Windows.ApplicationModel.DataTransfer;
+using Microsoft.UI.Xaml.Media.Animation;
 
 namespace SSHive.App.Views;
 
@@ -60,6 +62,67 @@ public sealed class FileTreeRow : INotifyPropertyChanged
     public override string ToString() => Name;
 }
 
+/// <summary>上传队列中的一个文件（供悬浮胶囊详情列表绑定）。</summary>
+public sealed class UploadItem : INotifyPropertyChanged
+{
+    private string _status = "等待";
+    private double _progress;
+    private string _detail = string.Empty;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public required string FileName { get; init; }
+
+    public required string LocalPath { get; init; }
+
+    public required string RemotePath { get; init; }
+
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            if (_status == value)
+            {
+                return;
+            }
+
+            _status = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Status)));
+        }
+    }
+
+    public double Progress
+    {
+        get => _progress;
+        set
+        {
+            if (Math.Abs(_progress - value) < 0.0001)
+            {
+                return;
+            }
+
+            _progress = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Progress)));
+        }
+    }
+
+    public string Detail
+    {
+        get => _detail;
+        set
+        {
+            if (_detail == value)
+            {
+                return;
+            }
+
+            _detail = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Detail)));
+        }
+    }
+}
+
 /// <summary>
 /// 文件页：VS Code 风格的资源管理器（增量插入/删除行，展开不重建、不丢滚动位置）+ 可拖拽分栏 +
 /// 面包屑 + 预览标签。
@@ -101,6 +164,24 @@ public sealed partial class FilesPage : UserControl
         public required UIElement Content { get; set; }
     }
 
+    private sealed class UploadPlan
+    {
+        public List<(string LocalPath, string RemotePath)> Files { get; } = new();
+
+        public List<string> RemoteDirectories { get; } = new();
+
+        public List<string> TopLevelNames { get; } = new();
+    }
+
+    private sealed class UploadBatch
+    {
+        public required SftpBrowser Browser { get; init; }
+
+        public required List<string> Directories { get; init; }
+
+        public required List<UploadItem> Items { get; init; }
+    }
+
     private readonly ObservableCollection<FileTreeRow> _rows = new();
     private readonly Dictionary<string, FileTreeRow> _rowByPath = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Node> _nodesByPath = new(StringComparer.Ordinal);
@@ -124,6 +205,13 @@ public sealed partial class FilesPage : UserControl
     private bool _suppressSelection;
     private bool _suppressViewerSettings;
     private bool _startupFileOpened;
+
+    private readonly ObservableCollection<UploadItem> _uploadItems = new();
+    private readonly Queue<UploadBatch> _pendingUploadBatches = new();
+    private bool _uploadWorkerRunning;
+    private bool _uploadDetailsOpen;
+    private CancellationTokenSource? _capsuleHideCts;
+    private Storyboard? _capsuleStoryboard;
 
     public FilesPage()
     {
@@ -1218,14 +1306,63 @@ public sealed partial class FilesPage : UserControl
             return;
         }
 
-        HashSet<string> existingNames;
+        await StartUploadAsync(directory, files);
+    }
+
+    /// <summary>开始一次上传（系统选择器或拖放进来的本地文件/文件夹）。</summary>
+    private async Task StartUploadAsync(string directory, IReadOnlyList<string> localPaths)
+    {
+        if (_browser is null || localPaths.Count == 0)
+        {
+            return;
+        }
+
+        var browser = _browser;
+        UploadPlan plan;
         try
         {
-            var entries = await _browser.ListAsync(directory);
-            existingNames = entries
-                .Where(entry => !entry.IsDirectory)
-                .Select(entry => entry.Name)
-                .ToHashSet(StringComparer.Ordinal);
+            plan = await Task.Run(() => BuildUploadPlan(directory, localPaths));
+        }
+        catch (Exception ex)
+        {
+            LogBus.Instance.Warn("Files", $"准备上传失败：{ex}");
+            await MessageAsync("无法准备上传", ex.Message);
+            return;
+        }
+
+        if (plan.Files.Count == 0 && plan.RemoteDirectories.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var existing = await browser.ListAsync(directory);
+            var existingNames = existing.Select(entry => entry.Name).ToHashSet(StringComparer.Ordinal);
+            var conflicts = plan.TopLevelNames
+                .Where(existingNames.Contains)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            if (conflicts.Count > 0)
+            {
+                var list = string.Join(Environment.NewLine, conflicts.Take(10));
+                var more = conflicts.Count > 10
+                    ? Environment.NewLine + $"… 等 {conflicts.Count} 项"
+                    : string.Empty;
+                var confirm = new ContentDialog
+                {
+                    Title = $"上传将覆盖/合并 {conflicts.Count} 项",
+                    Content = $"以下项目在远端已存在：{Environment.NewLine}{list}{more}",
+                    PrimaryButtonText = "继续",
+                    CloseButtonText = "取消",
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = XamlRoot,
+                };
+                if (await confirm.ShowAsync() != ContentDialogResult.Primary)
+                {
+                    return;
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -1233,97 +1370,352 @@ public sealed partial class FilesPage : UserControl
             return;
         }
 
-        var conflicts = files
-            .Select(Path.GetFileName)
-            .Where(name => !string.IsNullOrEmpty(name) && existingNames.Contains(name!))
+        if (!_uploadWorkerRunning)
+        {
+            _uploadItems.Clear();
+        }
+
+        var items = plan.Files
+            .Select(file => new UploadItem
+            {
+                FileName = Path.GetFileName(file.LocalPath),
+                LocalPath = file.LocalPath,
+                RemotePath = file.RemotePath,
+                Status = "等待",
+            })
             .ToList();
-        if (conflicts.Count > 0)
+        foreach (var item in items)
         {
-            var list = string.Join(Environment.NewLine, conflicts.Take(10));
-            var more = conflicts.Count > 10
-                ? Environment.NewLine + $"… 等 {conflicts.Count} 个文件"
-                : string.Empty;
-            var confirm = new ContentDialog
-            {
-                Title = $"上传将覆盖 {conflicts.Count} 个文件",
-                Content = $"以下文件在远端已存在：{Environment.NewLine}{list}{more}",
-                PrimaryButtonText = "覆盖",
-                CloseButtonText = "取消",
-                DefaultButton = ContentDialogButton.Close,
-                XamlRoot = XamlRoot,
-            };
-            if (await confirm.ShowAsync() != ContentDialogResult.Primary)
-            {
-                return;
-            }
+            _uploadItems.Add(item);
         }
 
-        var bar = new ProgressBar { Minimum = 0, Maximum = 1, Value = 0, Width = 340 };
-        var label = new TextBlock { Text = "准备上传…" };
-        var dialog = new ContentDialog
+        _pendingUploadBatches.Enqueue(new UploadBatch
         {
-            Title = $"上传 {files.Count} 个文件到 {directory}",
-            Content = new StackPanel { Spacing = 8, Children = { bar, label } },
-            CloseButtonText = "取消",
-            XamlRoot = XamlRoot,
-        };
+            Browser = browser,
+            Directories = plan.RemoteDirectories,
+            Items = items,
+        });
 
-        using var cts = new CancellationTokenSource();
-        dialog.CloseButtonClick += (_, _) => cts.Cancel();
-        var showing = dialog.ShowAsync();
+        ShowUploadCapsule();
+        UpdateUploadCapsule();
+        StatusText.Text = $"已加入上传队列：{items.Count} 个文件";
 
-        try
+        if (!_uploadWorkerRunning)
         {
-            for (var i = 0; i < files.Count; i++)
-            {
-                var localPath = files[i];
-                var name = Path.GetFileName(localPath);
-                var index = i;
-                var progress = new Progress<(long Sent, long Total)>(pair =>
-                {
-                    if (pair.Total > 0)
-                    {
-                        bar.Value = (double)pair.Sent / pair.Total;
-                        label.Text = $"{index + 1}/{files.Count}  {name}  {pair.Sent * 100 / pair.Total}%";
-                    }
-                    else
-                    {
-                        label.Text = $"{index + 1}/{files.Count}  {name}";
-                    }
-                });
-
-                await _browser.UploadAsync(
-                    localPath,
-                    SftpBrowser.Join(directory, name),
-                    progress,
-                    canOverride: true,
-                    ct: cts.Token);
-            }
-
-            dialog.Hide();
-            if (_nodesByPath.TryGetValue(directory, out var node) && node.IsDirectory)
-            {
-                await RefreshNodeAsync(node);
-            }
-
-            StatusText.Text = $"已上传 {files.Count} 个文件到 {directory}";
-        }
-        catch (OperationCanceledException)
-        {
-            dialog.Hide();
-        }
-        catch (Exception ex)
-        {
-            dialog.Hide();
-            LogBus.Instance.Error("Files", $"上传失败：{ex}");
-            await MessageAsync("上传失败", ex.Message);
-        }
-        finally
-        {
-            await showing;
+            _uploadWorkerRunning = true;
+            _ = ProcessUploadQueueAsync();
         }
     }
 
+    private static UploadPlan BuildUploadPlan(string targetDirectory, IReadOnlyList<string> localPaths)
+    {
+        var plan = new UploadPlan();
+        foreach (var localPath in localPaths)
+        {
+            if (File.Exists(localPath))
+            {
+                var name = Path.GetFileName(localPath);
+                plan.TopLevelNames.Add(name);
+                plan.Files.Add((localPath, SftpBrowser.Join(targetDirectory, name)));
+                continue;
+            }
+
+            if (!Directory.Exists(localPath))
+            {
+                continue;
+            }
+
+            var root = Path.GetFullPath(localPath)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var rootName = Path.GetFileName(root);
+            var remoteRoot = SftpBrowser.Join(targetDirectory, rootName);
+            plan.TopLevelNames.Add(rootName);
+            plan.RemoteDirectories.Add(remoteRoot);
+
+            foreach (var sub in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(root, sub).Replace(Path.DirectorySeparatorChar, '/');
+                plan.RemoteDirectories.Add(SftpBrowser.Join(remoteRoot, relative));
+            }
+
+            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/');
+                plan.Files.Add((file, SftpBrowser.Join(remoteRoot, relative)));
+            }
+        }
+
+        return plan;
+    }
+
+    private async Task ProcessUploadQueueAsync()
+    {
+        try
+        {
+            while (_pendingUploadBatches.Count > 0)
+            {
+                var batch = _pendingUploadBatches.Dequeue();
+
+                foreach (var directory in batch.Directories)
+                {
+                    try
+                    {
+                        await batch.Browser.EnsureDirectoryAsync(directory);
+                    }
+                    catch (Exception ex)
+                    {
+                        LogBus.Instance.Warn("Files", $"创建远端目录失败 {directory}: {ex.Message}");
+                    }
+                }
+
+                foreach (var item in batch.Items)
+                {
+                    item.Status = "上传中";
+                    item.Progress = 0;
+                    UpdateUploadCapsule();
+
+                    var progress = new Progress<(long Sent, long Total)>(pair =>
+                    {
+                        if (pair.Total > 0)
+                        {
+                            item.Progress = (double)pair.Sent / pair.Total;
+                            item.Detail = $"{pair.Sent / 1048576.0:0.0} / {pair.Total / 1048576.0:0.0} MB";
+                        }
+
+                        UpdateUploadCapsule();
+                    });
+
+                    try
+                    {
+                        await batch.Browser.UploadAsync(item.LocalPath, item.RemotePath, progress, canOverride: true);
+                        item.Progress = 1;
+                        item.Status = "完成";
+                        item.Detail = string.Empty;
+                    }
+                    catch (Exception ex)
+                    {
+                        item.Status = "失败";
+                        item.Detail = ex.Message;
+                        LogBus.Instance.Error("Files", $"上传失败 {item.LocalPath} → {item.RemotePath}: {ex.Message}");
+                    }
+
+                    UpdateUploadCapsule();
+                }
+            }
+        }
+        finally
+        {
+            _uploadWorkerRunning = false;
+            UpdateUploadCapsule();
+            if (_pendingUploadBatches.Count > 0)
+            {
+                _uploadWorkerRunning = true;
+                _ = ProcessUploadQueueAsync();
+            }
+            else
+            {
+                ScheduleCapsuleHide();
+            }
+        }
+    }
+
+    private void ShowUploadCapsule()
+    {
+        _capsuleHideCts?.Cancel();
+        _capsuleHideCts?.Dispose();
+        _capsuleHideCts = null;
+        _capsuleStoryboard?.Stop();
+        _capsuleStoryboard = null;
+        UploadCapsule.Opacity = 1;
+        UploadCapsule.Visibility = Visibility.Visible;
+    }
+
+    private void UpdateUploadCapsule()
+    {
+        var total = _uploadItems.Count;
+        var finished = _uploadItems.Count(item => item.Status is "完成" or "失败" or "已取消");
+        var failed = _uploadItems.Count(item => item.Status == "失败");
+        var current = _uploadItems.FirstOrDefault(item => item.Status == "上传中");
+        var uploading = _uploadWorkerRunning;
+
+        UploadCapsuleRing.IsActive = uploading;
+        UploadCapsuleRing.Visibility = uploading ? Visibility.Visible : Visibility.Collapsed;
+        UploadCapsuleIcon.Visibility = uploading ? Visibility.Collapsed : Visibility.Visible;
+
+        if (uploading)
+        {
+            if (current is not null)
+            {
+                var percent = current.Progress > 0 ? $" {current.Progress * 100:0}%" : string.Empty;
+                UploadCapsuleText.Text = $"正在上传 {finished + 1}/{total} · {current.FileName}{percent}";
+            }
+            else
+            {
+                UploadCapsuleText.Text = total > 0 ? $"正在上传 {finished}/{total}…" : "正在上传…";
+            }
+
+            return;
+        }
+
+        UploadCapsuleIcon.Glyph = failed > 0 ? "\uE7BA" : "\uE73E";
+        UploadCapsuleText.Text = failed > 0
+            ? $"上传完成：{finished - failed}/{total} 成功，{failed} 个失败"
+            : $"上传完成：{total} 个文件";
+    }
+
+    private void ScheduleCapsuleHide()
+    {
+        _capsuleHideCts?.Cancel();
+        _capsuleHideCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _capsuleHideCts = cts;
+        _ = HideCapsuleAfterDelayAsync(cts);
+    }
+
+    private async Task HideCapsuleAfterDelayAsync(CancellationTokenSource cts)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5), cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (cts.IsCancellationRequested)
+        {
+            return;
+        }
+
+        var animation = new DoubleAnimation
+        {
+            From = 1,
+            To = 0,
+            Duration = TimeSpan.FromMilliseconds(350),
+        };
+        Storyboard.SetTarget(animation, UploadCapsule);
+        Storyboard.SetTargetProperty(animation, "Opacity");
+        var storyboard = new Storyboard();
+        storyboard.Children.Add(animation);
+        _capsuleStoryboard = storyboard;
+        storyboard.Completed += (_, _) =>
+        {
+            if (cts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            UploadCapsule.Visibility = Visibility.Collapsed;
+            UploadCapsule.Opacity = 1;
+            if (ReferenceEquals(_capsuleStoryboard, storyboard))
+            {
+                _capsuleStoryboard = null;
+            }
+        };
+        storyboard.Begin();
+    }
+
+    private async void OnUploadCapsuleClick(object sender, RoutedEventArgs e)
+    {
+        if (_uploadDetailsOpen || _uploadItems.Count == 0)
+        {
+            return;
+        }
+
+        _uploadDetailsOpen = true;
+        try
+        {
+            var list = new ListView
+            {
+                ItemsSource = _uploadItems,
+                ItemTemplate = (DataTemplate)Resources["UploadItemTemplate"],
+                SelectionMode = ListViewSelectionMode.None,
+                MaxHeight = 360,
+            };
+            var summary = new TextBlock
+            {
+                Text = $"共 {_uploadItems.Count} 个文件",
+                FontSize = 12,
+                Foreground = GetBrush("TextFillColorSecondaryBrush", Colors.Gray),
+            };
+            var dialog = new ContentDialog
+            {
+                Title = "上传详情",
+                Content = new StackPanel { Spacing = 8, Children = { summary, list } },
+                CloseButtonText = "关闭",
+                XamlRoot = XamlRoot,
+            };
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            _uploadDetailsOpen = false;
+        }
+    }
+
+    private void OnTreeRowDragOver(object sender, DragEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: FileTreeRow { IsDirectory: true } row } &&
+            _browser is not null &&
+            e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.DragUIOverride.Caption = $"上传到 {row.Name}";
+            e.DragUIOverride.IsCaptionVisible = true;
+            e.DragUIOverride.IsContentVisible = true;
+        }
+        else
+        {
+            e.AcceptedOperation = DataPackageOperation.None;
+        }
+
+        e.Handled = true;
+    }
+
+    private async void OnTreeRowDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not FrameworkElement { DataContext: FileTreeRow { IsDirectory: true } row } ||
+            _browser is null ||
+            !e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+
+        var targetDirectory = row.Path;
+        var deferral = e.GetDeferral();
+        IReadOnlyList<string>? paths = null;
+        string? error = null;
+        try
+        {
+            var items = await e.DataView.GetStorageItemsAsync();
+            paths = items
+                .Select(item => item.Path)
+                .Where(path => !string.IsNullOrWhiteSpace(path))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            deferral.Complete();
+        }
+
+        if (error is not null)
+        {
+            LogBus.Instance.Warn("Files", $"读取拖入文件失败：{error}");
+            await MessageAsync("无法读取拖入的文件", error);
+            return;
+        }
+
+        if (paths is { Count: > 0 })
+        {
+            await StartUploadAsync(targetDirectory, paths);
+        }
+    }
 
     private static FileTreeRow? FindRow(DependencyObject? source)
     {
