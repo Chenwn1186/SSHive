@@ -209,7 +209,8 @@ public sealed class SftpBrowser
         string remotePath,
         IProgress<(long Sent, long Total)>? progress = null,
         bool canOverride = true,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        UploadPauseController? pause = null)
     {
         var sftp = await _session.GetSftpAsync(ct).ConfigureAwait(false);
         var total = new FileInfo(localPath).Length;
@@ -218,7 +219,7 @@ public sealed class SftpBrowser
             : new Progress<UploadFileProgressReport>(report =>
                 progress.Report(((long)report.TotalBytesUploaded, total)));
 
-        await using var stream = File.OpenRead(localPath);
+        await using var stream = new PausableFileStream(File.OpenRead(localPath), pause, ct);
         await sftp.UploadFileAsync(stream, remotePath, canOverride, reporter!, ct).ConfigureAwait(false);
         LogBus.Instance.Info("Files", $"已上传 {localPath} → {remotePath}");
     }

@@ -210,6 +210,12 @@ public sealed partial class FilesPage : UserControl
     private readonly Queue<UploadBatch> _pendingUploadBatches = new();
     private bool _uploadWorkerRunning;
     private bool _uploadDetailsOpen;
+    private bool _uploadPaused;
+    private readonly UploadPauseController _uploadPause = new();
+    private CancellationTokenSource? _uploadCts;
+    private Button? _uploadPauseButton;
+    private Button? _uploadCancelButton;
+    private TextBlock? _uploadSummaryText;
     private CancellationTokenSource? _capsuleHideCts;
     private Storyboard? _capsuleStoryboard;
 
@@ -1373,6 +1379,10 @@ public sealed partial class FilesPage : UserControl
         if (!_uploadWorkerRunning)
         {
             _uploadItems.Clear();
+            _uploadPaused = false;
+            _uploadPause.Resume();
+            _uploadCts?.Dispose();
+            _uploadCts = new CancellationTokenSource();
         }
 
         var items = plan.Files
@@ -1403,7 +1413,7 @@ public sealed partial class FilesPage : UserControl
         if (!_uploadWorkerRunning)
         {
             _uploadWorkerRunning = true;
-            _ = ProcessUploadQueueAsync();
+            _ = ProcessUploadQueueAsync(_uploadCts!.Token);
         }
     }
 
@@ -1448,19 +1458,33 @@ public sealed partial class FilesPage : UserControl
         return plan;
     }
 
-    private async Task ProcessUploadQueueAsync()
+    private async Task ProcessUploadQueueAsync(CancellationToken ct)
     {
         try
         {
             while (_pendingUploadBatches.Count > 0)
             {
+                if (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+
                 var batch = _pendingUploadBatches.Dequeue();
 
                 foreach (var directory in batch.Directories)
                 {
+                    if (ct.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
                     try
                     {
-                        await batch.Browser.EnsureDirectoryAsync(directory);
+                        await batch.Browser.EnsureDirectoryAsync(directory, ct);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
                     }
                     catch (Exception ex)
                     {
@@ -1470,6 +1494,16 @@ public sealed partial class FilesPage : UserControl
 
                 foreach (var item in batch.Items)
                 {
+                    if (ct.IsCancellationRequested)
+                    {
+                        if (item.Status == "等待")
+                        {
+                            item.Status = "已取消";
+                        }
+
+                        continue;
+                    }
+
                     item.Status = "上传中";
                     item.Progress = 0;
                     UpdateUploadCapsule();
@@ -1487,16 +1521,35 @@ public sealed partial class FilesPage : UserControl
 
                     try
                     {
-                        await batch.Browser.UploadAsync(item.LocalPath, item.RemotePath, progress, canOverride: true);
+                        await batch.Browser.UploadAsync(
+                            item.LocalPath,
+                            item.RemotePath,
+                            progress,
+                            canOverride: true,
+                            ct: ct,
+                            pause: _uploadPause);
                         item.Progress = 1;
                         item.Status = "完成";
                         item.Detail = string.Empty;
                     }
+                    catch (OperationCanceledException)
+                    {
+                        item.Status = "已取消";
+                        item.Detail = string.Empty;
+                    }
                     catch (Exception ex)
                     {
-                        item.Status = "失败";
-                        item.Detail = ex.Message;
-                        LogBus.Instance.Error("Files", $"上传失败 {item.LocalPath} → {item.RemotePath}: {ex.Message}");
+                        if (ct.IsCancellationRequested)
+                        {
+                            item.Status = "已取消";
+                            item.Detail = string.Empty;
+                        }
+                        else
+                        {
+                            item.Status = "失败";
+                            item.Detail = ex.Message;
+                            LogBus.Instance.Error("Files", $"上传失败 {item.LocalPath} → {item.RemotePath}: {ex.Message}");
+                        }
                     }
 
                     UpdateUploadCapsule();
@@ -1505,12 +1558,28 @@ public sealed partial class FilesPage : UserControl
         }
         finally
         {
-            _uploadWorkerRunning = false;
-            UpdateUploadCapsule();
-            if (_pendingUploadBatches.Count > 0)
+            if (ct.IsCancellationRequested)
             {
+                foreach (var item in _uploadItems)
+                {
+                    if (item.Status is "等待" or "上传中")
+                    {
+                        item.Status = "已取消";
+                    }
+                }
+            }
+
+            _uploadWorkerRunning = false;
+            _uploadPaused = false;
+            _uploadPause.Resume();
+            UpdateUploadCapsule();
+
+            if (_pendingUploadBatches.Count > 0 && !ct.IsCancellationRequested)
+            {
+                _uploadCts?.Dispose();
+                _uploadCts = new CancellationTokenSource();
                 _uploadWorkerRunning = true;
-                _ = ProcessUploadQueueAsync();
+                _ = ProcessUploadQueueAsync(_uploadCts.Token);
             }
             else
             {
@@ -1535,16 +1604,28 @@ public sealed partial class FilesPage : UserControl
         var total = _uploadItems.Count;
         var finished = _uploadItems.Count(item => item.Status is "完成" or "失败" or "已取消");
         var failed = _uploadItems.Count(item => item.Status == "失败");
+        var cancelled = _uploadItems.Count(item => item.Status == "已取消");
         var current = _uploadItems.FirstOrDefault(item => item.Status == "上传中");
         var uploading = _uploadWorkerRunning;
+        var paused = uploading && _uploadPaused;
 
-        UploadCapsuleRing.IsActive = uploading;
-        UploadCapsuleRing.Visibility = uploading ? Visibility.Visible : Visibility.Collapsed;
-        UploadCapsuleIcon.Visibility = uploading ? Visibility.Collapsed : Visibility.Visible;
+        UploadCapsuleRing.IsActive = uploading && !paused;
+        UploadCapsuleRing.Visibility = uploading && !paused ? Visibility.Visible : Visibility.Collapsed;
+        UploadCapsuleIcon.Visibility = uploading && !paused ? Visibility.Collapsed : Visibility.Visible;
 
         if (uploading)
         {
-            if (current is not null)
+            if (paused)
+            {
+                UploadCapsuleIcon.Glyph = "\uE769";
+                var percent = current is not null && current.Progress > 0
+                    ? $" {current.Progress * 100:0}%"
+                    : string.Empty;
+                UploadCapsuleText.Text = current is not null
+                    ? $"已暂停 · {current.FileName}{percent}"
+                    : "已暂停";
+            }
+            else if (current is not null)
             {
                 var percent = current.Progress > 0 ? $" {current.Progress * 100:0}%" : string.Empty;
                 UploadCapsuleText.Text = $"正在上传 {finished + 1}/{total} · {current.FileName}{percent}";
@@ -1553,14 +1634,88 @@ public sealed partial class FilesPage : UserControl
             {
                 UploadCapsuleText.Text = total > 0 ? $"正在上传 {finished}/{total}…" : "正在上传…";
             }
+        }
+        else if (cancelled > 0)
+        {
+            UploadCapsuleIcon.Glyph = "\uE711";
+            UploadCapsuleText.Text = $"上传已取消：完成 {total - cancelled - failed}，取消 {cancelled}" +
+                                     (failed > 0 ? $"，失败 {failed}" : string.Empty);
+        }
+        else
+        {
+            UploadCapsuleIcon.Glyph = failed > 0 ? "\uE7BA" : "\uE73E";
+            UploadCapsuleText.Text = failed > 0
+                ? $"上传完成：{finished - failed}/{total} 成功，{failed} 个失败"
+                : $"上传完成：{total} 个文件";
+        }
 
+        UpdateUploadDetailsControls();
+    }
+
+    private void ToggleUploadPause()
+    {
+        if (!_uploadWorkerRunning)
+        {
             return;
         }
 
-        UploadCapsuleIcon.Glyph = failed > 0 ? "\uE7BA" : "\uE73E";
-        UploadCapsuleText.Text = failed > 0
-            ? $"上传完成：{finished - failed}/{total} 成功，{failed} 个失败"
-            : $"上传完成：{total} 个文件";
+        _uploadPaused = !_uploadPaused;
+        if (_uploadPaused)
+        {
+            _uploadPause.Pause();
+        }
+        else
+        {
+            _uploadPause.Resume();
+        }
+
+        UpdateUploadCapsule();
+    }
+
+    private void CancelUploads()
+    {
+        if (!_uploadWorkerRunning)
+        {
+            return;
+        }
+
+        _uploadCts?.Cancel();
+        _pendingUploadBatches.Clear();
+        foreach (var item in _uploadItems)
+        {
+            if (item.Status is "等待" or "上传中")
+            {
+                item.Status = "已取消";
+            }
+        }
+
+        _uploadPaused = false;
+        _uploadPause.Resume();
+        UpdateUploadCapsule();
+    }
+
+    private void UpdateUploadDetailsControls()
+    {
+        if (_uploadPauseButton is not null)
+        {
+            _uploadPauseButton.IsEnabled = _uploadWorkerRunning;
+            _uploadPauseButton.Content = _uploadPaused ? "继续" : "暂停";
+        }
+
+        if (_uploadCancelButton is not null)
+        {
+            _uploadCancelButton.IsEnabled = _uploadWorkerRunning;
+        }
+
+        if (_uploadSummaryText is not null)
+        {
+            var total = _uploadItems.Count;
+            var finished = _uploadItems.Count(item => item.Status is "完成" or "失败" or "已取消");
+            var failed = _uploadItems.Count(item => item.Status == "失败");
+            _uploadSummaryText.Text = _uploadWorkerRunning
+                ? (_uploadPaused ? $"已暂停 · 共 {total} 个文件，已完成 {finished}" : $"共 {total} 个文件，已完成 {finished}")
+                : $"共 {total} 个文件" + (failed > 0 ? $"，{failed} 个失败" : string.Empty);
+        }
     }
 
     private void ScheduleCapsuleHide()
@@ -1639,10 +1794,33 @@ public sealed partial class FilesPage : UserControl
                 FontSize = 12,
                 Foreground = GetBrush("TextFillColorSecondaryBrush", Colors.Gray),
             };
+            var pauseButton = new Button
+            {
+                Content = _uploadPaused ? "继续" : "暂停",
+                MinWidth = 88,
+            };
+            pauseButton.Click += (_, _) => ToggleUploadPause();
+            var cancelButton = new Button
+            {
+                Content = "取消上传",
+                MinWidth = 88,
+            };
+            cancelButton.Click += (_, _) => CancelUploads();
+            _uploadPauseButton = pauseButton;
+            _uploadCancelButton = cancelButton;
+            _uploadSummaryText = summary;
+            UpdateUploadDetailsControls();
+
+            var buttons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children = { pauseButton, cancelButton },
+            };
             var dialog = new ContentDialog
             {
                 Title = "上传详情",
-                Content = new StackPanel { Spacing = 8, Children = { summary, list } },
+                Content = new StackPanel { Spacing = 8, Children = { summary, list, buttons } },
                 CloseButtonText = "关闭",
                 XamlRoot = XamlRoot,
             };
@@ -1650,6 +1828,9 @@ public sealed partial class FilesPage : UserControl
         }
         finally
         {
+            _uploadPauseButton = null;
+            _uploadCancelButton = null;
+            _uploadSummaryText = null;
             _uploadDetailsOpen = false;
         }
     }
