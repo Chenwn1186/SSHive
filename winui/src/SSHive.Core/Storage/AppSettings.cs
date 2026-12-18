@@ -27,6 +27,10 @@ public sealed class Preferences
     [JsonPropertyName("viewerFontKey")]
     public string? ViewerFontKey { get; set; }
 
+    /// <summary>按服务器 id 分开的常用路径（名称 + 远端目录）。</summary>
+    [JsonPropertyName("favoritePaths")]
+    public Dictionary<string, List<FavoritePath>> FavoritePaths { get; set; } = new();
+
     /// <summary>每个服务器最后一次成功获取的 dsh-web 地址（journal 轮转时兜底）。</summary>
     [JsonPropertyName("dshUrlCache")]
     public Dictionary<string, DshUrlCacheEntry> DshUrlCache { get; set; } = new();
@@ -120,4 +124,14 @@ public sealed class DshUrlCacheEntry
 
     [JsonPropertyName("savedAt")]
     public DateTimeOffset SavedAt { get; set; } = DateTimeOffset.Now;
+}
+
+/// <summary>文件管理器里的一个常用路径。</summary>
+public sealed class FavoritePath
+{
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("path")]
+    public string Path { get; set; } = string.Empty;
 }

@@ -43,6 +43,11 @@
             Background="{ThemeResource LayerFillColorDefaultBrush}"
             BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
             BorderThickness="0,0,0,1">
+            <Grid RowSpacing="6">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
             <Grid ColumnSpacing="10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -105,6 +110,30 @@
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Style="{StaticResource CaptionTextBlockStyle}" />
             </Grid>
+
+                <Grid
+                    x:Name="FavoritesBar"
+                    Grid.Row="1"
+                    ColumnSpacing="8"
+                    Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        FontSize="11"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Text="常用路径" />
+                    <ScrollViewer
+                        Grid.Column="1"
+                        HorizontalScrollBarVisibility="Auto"
+                        HorizontalScrollMode="Enabled"
+                        VerticalScrollMode="Disabled">
+                        <StackPanel x:Name="FavoritesStrip" Orientation="Horizontal" Spacing="4" />
+                    </ScrollViewer>
+                </Grid>
+            </Grid>
         </Border>
 
         <Grid Grid.Row="1">
@@ -159,6 +188,10 @@
                                 x:Name="MenuTerminal"
                                 Click="OnMenuTerminalClick"
                                 Text="在此处打开终端" />
+                            <MenuFlyoutItem
+                                x:Name="MenuFavorite"
+                                Click="OnMenuFavoriteClick"
+                                Text="添加到常用路径…" />
                             <MenuFlyoutItem
                                 x:Name="MenuUpload"
                                 Click="OnMenuUploadClick"

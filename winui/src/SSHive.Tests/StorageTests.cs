@@ -173,4 +173,27 @@ public sealed class StorageTests : IDisposable
         Assert.Empty(settings!.Servers);
         Assert.Equal(1.0, settings.Preferences.ViewerScrollFactor);
     }
+
+
+    [Fact]
+    public void 常用路径按服务器分开保存并往返()
+    {
+        var settings = new AppSettings();
+        settings.Preferences.FavoritePaths["srv_a"] = new List<FavoritePath>
+        {
+            new() { Name = "项目", Path = "/data/proj" },
+        };
+        settings.Preferences.FavoritePaths["srv_b"] = new List<FavoritePath>
+        {
+            new() { Name = "日志", Path = "/var/log" },
+        };
+
+        var json = JsonSerializer.Serialize(settings);
+        var restored = JsonSerializer.Deserialize<AppSettings>(json)!;
+
+        Assert.Equal("项目", restored.Preferences.FavoritePaths["srv_a"][0].Name);
+        Assert.Equal("/data/proj", restored.Preferences.FavoritePaths["srv_a"][0].Path);
+        Assert.Equal("日志", restored.Preferences.FavoritePaths["srv_b"][0].Name);
+        Assert.Equal("/var/log", restored.Preferences.FavoritePaths["srv_b"][0].Path);
+    }
 }

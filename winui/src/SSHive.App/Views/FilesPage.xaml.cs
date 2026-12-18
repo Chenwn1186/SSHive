@@ -15,6 +15,7 @@ using SSHive.Core.Files;
 using SSHive.Core.Logging;
 using SSHive.Core.Models;
 using SSHive.Core.Text;
+using SSHive.Core.Storage;
 using Windows.ApplicationModel.DataTransfer;
 using Microsoft.UI.Xaml.Media.Animation;
 
@@ -242,6 +243,7 @@ public sealed partial class FilesPage : UserControl
         if (ServerCombo.Items.Count == 0)
         {
             StatusText.Text = "没有服务器";
+            UpdateFavoritesBar();
             return;
         }
 
@@ -265,6 +267,8 @@ public sealed partial class FilesPage : UserControl
         {
             SelectServer(servers[index].Id);
         }
+
+        UpdateFavoritesBar();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -308,6 +312,8 @@ public sealed partial class FilesPage : UserControl
         {
             SelectServer(_serverId);
         }
+
+        UpdateFavoritesBar();
     }
 
     private void BuildServerList()
@@ -392,6 +398,7 @@ public sealed partial class FilesPage : UserControl
             _rowByPath.Clear();
             _rows.Clear();
             StatusText.Text = "服务器未连接";
+            UpdateFavoritesBar();
             return;
         }
 
@@ -403,6 +410,7 @@ public sealed partial class FilesPage : UserControl
         _rows.Clear();
         _nodesByPath["/"] = _root;
         _ = LoadChildrenAsync(_root, expand: true);
+        UpdateFavoritesBar();
     }
 
     // ---------------------------------------------------------------------
@@ -1252,6 +1260,7 @@ public sealed partial class FilesPage : UserControl
         }
 
         MenuTerminal.IsEnabled = row is not null;
+        MenuFavorite.IsEnabled = row is not null && !string.IsNullOrEmpty(_serverId);
         MenuUpload.IsEnabled = row is not null && _browser is not null;
         MenuDownload.IsEnabled = row is not null;
         if (row is not null)
@@ -1279,6 +1288,130 @@ public sealed partial class FilesPage : UserControl
             await DownloadRowAsync(row);
         }
     }
+    private async void OnMenuFavoriteClick(object sender, RoutedEventArgs e)
+    {
+        if (_contextRow is { } row)
+        {
+            await AddFavoriteAsync(row);
+        }
+    }
+
+    private static List<FavoritePath>? FindFavorites(string serverId)
+    {
+        if (string.IsNullOrEmpty(serverId))
+        {
+            return null;
+        }
+
+        return AppState.Instance.Preferences.FavoritePaths.TryGetValue(serverId, out var list)
+            ? list
+            : null;
+    }
+
+    private static List<FavoritePath> GetOrCreateFavorites(string serverId)
+    {
+        var favorites = AppState.Instance.Preferences.FavoritePaths;
+        if (!favorites.TryGetValue(serverId, out var list))
+        {
+            list = new List<FavoritePath>();
+            favorites[serverId] = list;
+        }
+
+        return list;
+    }
+
+    private void UpdateFavoritesBar()
+    {
+        FavoritesStrip.Children.Clear();
+        var list = FindFavorites(_serverId);
+        if (list is null || list.Count == 0)
+        {
+            FavoritesBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        foreach (var favorite in list)
+        {
+            var name = favorite.Name;
+            var path = favorite.Path;
+            var button = new Button
+            {
+                Content = name,
+                FontSize = 12,
+                Padding = new Thickness(10, 4, 10, 4),
+                IsEnabled = _browser is not null,
+            };
+            ToolTipService.SetToolTip(button, path);
+            button.Click += async (_, _) => await NavigateToAsync(path);
+            FavoritesStrip.Children.Add(button);
+        }
+
+        FavoritesBar.Visibility = Visibility.Visible;
+    }
+
+    private async Task<string?> PromptFavoriteAsync(string targetPath, string initialName)
+    {
+        var box = new TextBox
+        {
+            Text = initialName,
+            SelectionStart = 0,
+            SelectionLength = initialName.Length,
+        };
+        var pathText = new TextBlock
+        {
+            Text = targetPath,
+            FontSize = 12,
+            Foreground = GetBrush("TextFillColorSecondaryBrush", Colors.Gray),
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var dialog = new ContentDialog
+        {
+            Title = "添加到常用路径",
+            Content = new StackPanel
+            {
+                Spacing = 8,
+                Children = { pathText, new TextBlock { Text = "名称" }, box },
+            },
+            PrimaryButtonText = "保存",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot,
+        };
+        box.Loaded += (_, _) => box.Focus(FocusState.Programmatic);
+        return await dialog.ShowAsync() == ContentDialogResult.Primary ? box.Text : null;
+    }
+
+    private async Task AddFavoriteAsync(FileTreeRow row)
+    {
+        if (string.IsNullOrEmpty(_serverId))
+        {
+            return;
+        }
+
+        var target = row.IsDirectory ? row.Path : SftpBrowser.ParentOf(row.Path);
+        var list = GetOrCreateFavorites(_serverId);
+        var existing = list.FirstOrDefault(item => string.Equals(item.Path, target, StringComparison.Ordinal));
+        var initialName = existing?.Name ?? (target == "/" ? "/" : SftpBrowser.NameOf(target));
+        var name = await PromptFavoriteAsync(target, initialName);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return;
+        }
+
+        name = name.Trim();
+        if (existing is not null)
+        {
+            existing.Name = name;
+        }
+        else
+        {
+            list.Add(new FavoritePath { Name = name, Path = target });
+        }
+
+        await AppState.Instance.SaveSettingsAsync();
+        UpdateFavoritesBar();
+    }
+
     private async void OnMenuUploadClick(object sender, RoutedEventArgs e)
     {
         if (_contextRow is { } row)
