@@ -189,6 +189,10 @@
                                 Click="OnMenuTerminalClick"
                                 Text="在此处打开终端" />
                             <MenuFlyoutItem
+                                x:Name="MenuCopyPath"
+                                Click="OnMenuCopyPathClick"
+                                Text="复制路径" />
+                            <MenuFlyoutItem
                                 x:Name="MenuFavorite"
                                 Click="OnMenuFavoriteClick"
                                 Text="添加到常用路径…" />
