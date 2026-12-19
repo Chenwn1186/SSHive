@@ -200,6 +200,10 @@
                                 x:Name="MenuDownload"
                                 Click="OnMenuDownloadClick"
                                 Text="下载到本地" />
+                            <MenuFlyoutItem
+                                x:Name="MenuDelete"
+                                Click="OnMenuDeleteClick"
+                                Text="删除" />
                         </MenuFlyout>
                     </ListView.ContextFlyout>
                     <ListView.ItemContainerStyle>

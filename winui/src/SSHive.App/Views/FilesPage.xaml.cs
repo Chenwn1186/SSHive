@@ -1186,8 +1186,23 @@ public sealed partial class FilesPage : UserControl
 
     private async void OnDeleteClick(object sender, RoutedEventArgs e)
     {
-        var node = SelectedNode;
-        if (_browser is null || node is null || node.Path == "/")
+        if (SelectedNode is { } node && _rowByPath.TryGetValue(node.Path, out var row))
+        {
+            await DeleteRowAsync(row);
+        }
+    }
+
+    private async void OnMenuDeleteClick(object sender, RoutedEventArgs e)
+    {
+        if (_contextRow is { } row)
+        {
+            await DeleteRowAsync(row);
+        }
+    }
+
+    private async Task DeleteRowAsync(FileTreeRow row)
+    {
+        if (_browser is null || row.Path == "/")
         {
             return;
         }
@@ -1195,7 +1210,7 @@ public sealed partial class FilesPage : UserControl
         var confirm = new ContentDialog
         {
             Title = "删除",
-            Content = $"确定删除「{node.Name}」？" + (node.IsDirectory ? "\n目录必须为空。" : string.Empty),
+            Content = $"确定删除「{row.Name}」？" + (row.IsDirectory ? "\n目录必须为空。" : string.Empty),
             PrimaryButtonText = "删除",
             CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Close,
@@ -1209,8 +1224,8 @@ public sealed partial class FilesPage : UserControl
 
         try
         {
-            await _browser.DeleteAsync(node.Path, node.IsDirectory);
-            RefreshPath(SftpBrowser.ParentOf(node.Path));
+            await _browser.DeleteAsync(row.Path, row.IsDirectory);
+            RefreshPath(SftpBrowser.ParentOf(row.Path));
         }
         catch (Exception ex)
         {
@@ -1290,10 +1305,12 @@ public sealed partial class FilesPage : UserControl
         MenuFavorite.IsEnabled = row is not null && !string.IsNullOrEmpty(_serverId);
         MenuUpload.IsEnabled = row is not null && _browser is not null;
         MenuDownload.IsEnabled = row is not null;
+        MenuDelete.IsEnabled = row is not null && _browser is not null && row.Path != "/";
         if (row is not null)
         {
             MenuUpload.Text = row.IsDirectory ? "上传文件到此处…" : "上传文件到所在目录…";
             MenuDownload.Text = row.IsDirectory ? "下载文件夹到本地" : "下载文件到本地";
+            MenuDelete.Text = row.IsDirectory ? "删除文件夹" : "删除文件";
         }
     }
 
