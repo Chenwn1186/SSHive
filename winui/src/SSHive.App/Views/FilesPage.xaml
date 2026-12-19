@@ -244,11 +244,12 @@
                                     <FontIcon FontSize="9" Glyph="{Binding ChevronGlyph}" />
                                 </Button>
 
-                                <FontIcon
+                                <Image
                                     Grid.Column="1"
-                                    FontSize="14"
-                                    Glyph="{Binding Glyph}"
-                                    Foreground="{Binding IconBrush}" />
+                                    Width="16"
+                                    Height="16"
+                                    VerticalAlignment="Center"
+                                    Source="{Binding IconSource}" />
 
                                 <TextBlock
                                     Grid.Column="2"

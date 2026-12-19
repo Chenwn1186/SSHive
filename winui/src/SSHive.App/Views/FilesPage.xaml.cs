@@ -36,9 +36,22 @@ public sealed class FileTreeRow : INotifyPropertyChanged
 
     public int Depth { get; set; }
 
-    public string Glyph { get; set; } = "\uE7C3";
+    private ImageSource? _iconSource;
 
-    public Brush IconBrush { get; set; } = new SolidColorBrush(Colors.Gray);
+    public ImageSource? IconSource
+    {
+        get => _iconSource;
+        set
+        {
+            if (ReferenceEquals(_iconSource, value))
+            {
+                return;
+            }
+
+            _iconSource = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IconSource)));
+        }
+    }
 
     public Thickness Indent { get; set; }
 
@@ -486,22 +499,15 @@ public sealed partial class FilesPage : UserControl
 
     private FileTreeRow CreateRow(Node node)
     {
-        var (glyph, color) = IconFor(node.Name, node.IsDirectory);
-        if (node.IsDirectory)
-        {
-            glyph = node.Expanded ? "" : "";
-        }
-
         var row = new FileTreeRow
         {
             Name = node.Name,
             Path = node.Path,
             IsDirectory = node.IsDirectory,
             Depth = node.Depth,
-            Glyph = glyph,
-            IconBrush = new SolidColorBrush(color),
+            IconSource = FileIconTheme.GetIcon(node.Name, node.IsDirectory, node.Expanded),
             Indent = new Thickness(6 + node.Depth * 14, 0, 0, 0),
-            ChevronGlyph = node.Expanded ? "\uE70D" : "\uE76C",
+            ChevronGlyph = node.Expanded ? "" : "",
             ChevronVisibility = node.IsDirectory ? Visibility.Visible : Visibility.Collapsed,
         };
         _rowByPath[node.Path] = row;
@@ -2631,51 +2637,6 @@ public sealed partial class FilesPage : UserControl
 
     private static bool IsImage(string extension) =>
         extension is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" or ".ico";
-
-    private static (string Glyph, Color Color) IconFor(string name, bool isDirectory)
-    {
-        if (isDirectory)
-        {
-            return ("\uE8B7", Color.FromArgb(255, 220, 182, 122));
-        }
-
-        var extension = Path.GetExtension(name).ToLowerInvariant();
-        return extension switch
-        {
-            ".md" or ".markdown" or ".mdx"
-                => ("\uE8A5", Color.FromArgb(255, 81, 154, 186)),
-            ".cs" or ".csx" or ".dart" or ".py" or ".pyw" or ".js" or ".mjs" or ".cjs" or ".jsx"
-                or ".ts" or ".tsx" or ".go" or ".rs" or ".c" or ".h" or ".cpp" or ".cc" or ".cxx"
-                or ".hpp" or ".java" or ".kt" or ".kts" or ".swift" or ".php" or ".rb" or ".lua"
-                or ".r" or ".pl" or ".sh" or ".bash" or ".zsh" or ".ps1" or ".psm1" or ".bat"
-                or ".cmd" or ".sql" or ".html" or ".htm" or ".css" or ".scss" or ".less" or ".vue"
-                or ".svelte"
-                => ("\uE943", Color.FromArgb(255, 86, 156, 214)),
-            ".json" or ".jsonc" or ".yaml" or ".yml" or ".toml" or ".xml" or ".ini" or ".cfg"
-                or ".conf" or ".properties" or ".env" or ".csv" or ".tsv" or ".lock"
-                => ("\uE7C3", Color.FromArgb(255, 203, 203, 65)),
-            ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" or ".ico" or ".svg"
-                or ".tif" or ".tiff" or ".psd" or ".ai" or ".eps"
-                => ("\uEB9F", Color.FromArgb(255, 160, 116, 196)),
-            ".zip" or ".tar" or ".gz" or ".tgz" or ".bz2" or ".xz" or ".7z" or ".rar" or ".jar"
-                or ".war" or ".apk" or ".ipa" or ".deb" or ".rpm"
-                => ("\uE7B8", Color.FromArgb(255, 204, 120, 50)),
-            ".mp3" or ".wav" or ".flac" or ".aac" or ".ogg" or ".m4a" or ".wma"
-                => ("\uE8D6", Color.FromArgb(255, 160, 116, 196)),
-            ".mp4" or ".mkv" or ".avi" or ".mov" or ".wmv" or ".flv" or ".webm" or ".m4v"
-                => ("\uE714", Color.FromArgb(255, 214, 110, 110)),
-            ".pdf"
-                => ("\uE8A5", Color.FromArgb(255, 214, 90, 90)),
-            ".txt" or ".log" or ".out" or ".err" or ".rst" or ".tex" or ".nfo" or ".readme"
-                => ("\uE8A5", Color.FromArgb(255, 158, 158, 158)),
-            ".exe" or ".msi" or ".dll" or ".so" or ".dylib" or ".bin" or ".o" or ".a" or ".lib"
-                or ".class" or ".pyc"
-                => ("\uE756", Color.FromArgb(255, 130, 130, 130)),
-            ".db" or ".sqlite" or ".sqlite3" or ".mdb" or ".parquet" or ".arrow"
-                => ("\uE8A5", Color.FromArgb(255, 120, 170, 120)),
-            _ => ("\uE7C3", Color.FromArgb(255, 197, 197, 197)),
-        };
-    }
 
     private static string UniquePath(string path)
     {
