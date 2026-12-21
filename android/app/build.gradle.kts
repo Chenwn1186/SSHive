@@ -11,6 +11,11 @@ android {
     compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
+    // 压缩 APK 内的原生库，安装时由 Android 解压。
+    packaging {
+        jniLibs.useLegacyPackaging = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -29,6 +34,12 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // 单架构构建同时过滤插件的其他 ABI，保留原 versionCode 以便升级。
+        if (project.findProperty("target-platform") == "android-arm64" &&
+            project.findProperty("split-per-abi") != "true") {
+            ndk.abiFilters.clear()
+            ndk.abiFilters.add("arm64-v8a")
+        }
     }
 
     buildTypes {
