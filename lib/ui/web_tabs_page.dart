@@ -561,7 +561,7 @@ class _NewTabDialogState extends State<_NewTabDialog> {
     });
     final results = await Future.wait([
       for (final s in servers)
-        DshDiscovery.fetch(s.id, s.name.isEmpty ? s.host : s.name),
+        DshDiscovery.fetchWithCache(s.id, s.name.isEmpty ? s.host : s.name),
     ]);
     if (!mounted) return;
     final found = results.whereType<DshEndpoint>().toList();
@@ -695,7 +695,8 @@ class _NewTabDialogState extends State<_NewTabDialog> {
                         ),
                         label: Text(
                           '${ep.serverName}\n'
-                          '${ep.tunnelReady ? '就绪 · 127.0.0.1:${ep.localPort}' : '需转发端口 ${ep.port}'}',
+                          '${ep.tunnelReady ? '就绪 · 127.0.0.1:${ep.localPort}' : '需转发端口 ${ep.port}'}'
+                          '${ep.fromCache ? '（缓存）' : ''}',
                           style: const TextStyle(fontSize: 11),
                         ),
                         onPressed: _fetching ? null : () => _openEndpoint(ep),

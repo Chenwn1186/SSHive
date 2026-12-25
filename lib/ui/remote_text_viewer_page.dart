@@ -17,12 +17,12 @@ class RemoteTextView extends StatefulWidget {
     super.key,
     required this.name,
     required this.content,
-    this.fontPref = ViewerFontPref.mono,
+    this.settings = const ViewerSettings(),
   });
 
   final String name;
   final String content;
-  final ViewerFontPref fontPref;
+  final ViewerSettings settings;
 
   @override
   State<RemoteTextView> createState() => _RemoteTextViewState();
@@ -126,7 +126,7 @@ class _RemoteTextViewState extends State<RemoteTextView> {
                     : builtinAllThemes['atom-one-light']!,
               )
             : null;
-    final fonts = viewerFonts(widget.fontPref);
+    final fonts = viewerFonts(widget.settings.fontPref);
 
     return Stack(
       children: [
@@ -134,9 +134,12 @@ class _RemoteTextViewState extends State<RemoteTextView> {
           child: CodeEditor(
             controller: _controller,
             readOnly: true,
+            wordWrap: widget.settings.wordWrap,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             style: CodeEditorStyle(
-              fontSize: 13,
+              fontSize: widget.settings.fontSize,
+              fontHeight: widget.settings.fontHeight,
+              letterSpacing: widget.settings.letterSpacingPx,
               fontFamily: fonts.fontFamily,
               fontFamilyFallback: fonts.fallback,
               codeTheme: highlight,

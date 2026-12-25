@@ -2,20 +2,25 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:re_editor/re_editor.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../models/favorite_path.dart';
 import '../services/app_state.dart';
 import '../services/file_browser_controller.dart';
+import '../services/file_icon_theme.dart';
 import '../services/font_config.dart';
 import '../services/log_bus.dart';
 import '../services/secure_store.dart';
 import '../services/ssh_session.dart';
 import '../services/terminal_manager.dart';
 import '../services/text_decoder.dart';
+import '../services/upload_manager.dart';
 import 'remote_markdown_page.dart';
 import 'remote_text_viewer_page.dart';
 
@@ -42,6 +47,7 @@ class _FileTab {
     required this.path,
     required this.name,
     required this.kind,
+    this.size = 0,
     this.text = '',
     this.imageBytes,
   });
@@ -51,6 +57,7 @@ class _FileTab {
   final String path;
   final String name;
   final _TabKind kind;
+  final int size;
 
   /// 文本/markdown 内容
   String text;
@@ -72,7 +79,7 @@ class _TreeNode {
   final String name;
   final String path;
   final bool isDir;
-  final SftpName? attr;
+  SftpName? attr;
 
   final List<_TreeNode> children = [];
   bool expanded = false;
@@ -112,7 +119,17 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
   int _activeTab = -1;
 
   bool _showLeft = true;
-  ViewerFontPref _fontPref = ViewerFontPref.mono;
+  ViewerSettings _viewer = const ViewerSettings();
+
+  final ScrollController _treeScroll = ScrollController();
+
+  /// 按服务器 id 分开的常用路径（与 PC 版一致）。
+  Map<String, List<FavoritePath>> _favorites = {};
+
+  /// 上传胶囊是否可见（上传中常显，结束后延迟 5 秒隐藏）。
+  bool _showUploadCapsule = false;
+  Timer? _capsuleHideTimer;
+  bool _wasUploadRunning = false;
 
   SshSession? get _session => _serverId == null
       ? null
@@ -130,10 +147,15 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
   @override
   void initState() {
     super.initState();
-    SecureStore.instance.loadViewerFontPref().then((key) {
+    SecureStore.instance.loadViewerSettings().then((settings) {
       if (!mounted) return;
-      setState(() => _fontPref = ViewerFontPref.fromKey(key));
+      setState(() => _viewer = settings);
     });
+    SecureStore.instance.loadFavoritePaths().then((favorites) {
+      if (!mounted) return;
+      setState(() => _favorites = favorites);
+    });
+    UploadManager.instance.addListener(_onUploads);
     FileBrowserController.instance.addListener(_onFileBrowser);
     AppState.instance.addListener(_onAppState);
     // 消费外部"请选中服务器"请求（如服务器卡片"文件"按钮）
@@ -142,11 +164,40 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
 
   @override
   void dispose() {
+    _capsuleHideTimer?.cancel();
+    _treeScroll.dispose();
+    UploadManager.instance.removeListener(_onUploads);
     _stallTimer?.cancel();
     _stallTimer = null;
     FileBrowserController.instance.removeListener(_onFileBrowser);
     AppState.instance.removeListener(_onAppState);
     super.dispose();
+  }
+
+  void _onUploads() {
+    if (!mounted) return;
+    final running = UploadManager.instance.isRunning;
+    if (running) {
+      _capsuleHideTimer?.cancel();
+      _capsuleHideTimer = null;
+      _wasUploadRunning = true;
+      setState(() => _showUploadCapsule = true);
+      return;
+    }
+
+    final justFinished = _wasUploadRunning;
+    _wasUploadRunning = false;
+    if (justFinished) {
+      // 上传结束：刷新当前目录（保留展开状态），并在 5 秒后隐藏胶囊。
+      if (_sftp != null) {
+        unawaited(_reloadNode(_path));
+      }
+      _capsuleHideTimer?.cancel();
+      _capsuleHideTimer = Timer(const Duration(seconds: 5), () {
+        if (mounted) setState(() => _showUploadCapsule = false);
+      });
+    }
+    setState(() {});
   }
 
   /// 启动停滞看门狗（见 [_stallTimeout] 的说明）。
@@ -321,7 +372,10 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
     return path.substring(0, idx);
   }
 
-  /// 加载节点子项（懒加载；目录首次展开时调用）。
+  /// 加载节点子项（懒加载；目录首次展开或刷新时调用）。
+  ///
+  /// 刷新时与旧子节点对账：同路径同类型复用旧节点，保留其展开状态与已加载子树；
+  /// 被删除的子树从缓存中移除，选中项失效时回退到仍可见的祖先目录。
   Future<void> _loadChildren(_TreeNode node) async {
     if (node.loading) return;
     node.loading = true;
@@ -337,20 +391,45 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
         if (ad != bd) return ad ? -1 : 1;
         return a.filename.toLowerCase().compareTo(b.filename.toLowerCase());
       });
+      final oldByPath = {for (final c in node.children) c.path: c};
+      final merged = <_TreeNode>[];
+      for (final n in list) {
+        final childPath = _join(node.path, n.filename);
+        final old = oldByPath.remove(childPath);
+        if (old != null && old.isDir == n.attr.isDirectory) {
+          old.attr = n;
+          merged.add(old);
+        } else {
+          if (old != null) _forgetSubtree(old);
+          merged.add(_TreeNode(
+            n.filename,
+            childPath,
+            n.attr.isDirectory,
+            attr: n,
+          ));
+        }
+      }
+      for (final removed in oldByPath.values) {
+        _forgetSubtree(removed);
+      }
       node.children
         ..clear()
-        ..addAll([
-          for (final n in list)
-            _TreeNode(
-              n.filename,
-              _join(node.path, n.filename),
-              n.attr.isDirectory,
-              attr: n,
-            ),
-        ]);
+        ..addAll(merged);
       node.error = null;
       node.loaded = true;
       _dirNodeCache[node.path] = node;
+
+      // 选中项被删除时回退到最近的可见祖先（与 PC 版刷新逻辑一致）
+      final selected = _selectedPath;
+      if (selected != null && !_isVisiblePath(selected)) {
+        var fallback = _parentOf(selected);
+        while (fallback != '/' &&
+            !_isVisiblePath(fallback) &&
+            fallback != _parentOf(fallback)) {
+          fallback = _parentOf(fallback);
+        }
+        _selectedPath = _isVisiblePath(fallback) ? fallback : null;
+      }
     } catch (e) {
       node.error = '$e';
     } finally {
@@ -362,6 +441,45 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
         });
       }
     }
+  }
+
+  void _forgetSubtree(_TreeNode node) {
+    _dirNodeCache.remove(node.path);
+    for (final child in node.children) {
+      _forgetSubtree(child);
+    }
+  }
+
+  bool _isVisiblePath(String path) {
+    final root = _root;
+    if (root == null) return false;
+    bool walk(_TreeNode node, {required bool isRoot}) {
+      if (node.path == path) return true;
+      if (!isRoot && !node.expanded) return false;
+      for (final child in node.children) {
+        if (walk(child, isRoot: false)) return true;
+      }
+      return false;
+    }
+
+    return walk(root, isRoot: true);
+  }
+
+  void _collapseAll() {
+    final root = _root;
+    if (root == null) return;
+    void walk(_TreeNode node) {
+      node.expanded = false;
+      for (final child in node.children) {
+        walk(child);
+      }
+    }
+
+    setState(() {
+      for (final child in root.children) {
+        walk(child);
+      }
+    });
   }
 
   /// 重载指定目录的树节点（新建/重命名/删除后精准刷新）。
@@ -602,6 +720,530 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
     }
   }
 
+  Future<void> _copyNodePath(String path) async {
+    await Clipboard.setData(ClipboardData(text: path));
+    if (mounted) _snack('已复制路径: $path');
+  }
+
+  Future<String?> _promptFavoriteName(
+      String targetPath, String initialName) async {
+    final controller = TextEditingController(text: initialName);
+    controller.selection = TextSelection(
+        baseOffset: 0, extentOffset: initialName.length);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('添加到常用路径'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(targetPath,
+                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(ctx).colorScheme.outline,
+                    )),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: '名称'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    return result;
+  }
+
+  List<FavoritePath> get _serverFavorites {
+    final sid = _serverId;
+    if (sid == null) return const [];
+    return _favorites[sid] ?? const [];
+  }
+
+  Future<void> _addFavoriteAt(String targetPath) async {
+    final sid = _serverId;
+    if (sid == null) return;
+    final list = [...?_favorites[sid]];
+    FavoritePath? existing;
+    for (final item in list) {
+      if (item.path == targetPath) {
+        existing = item;
+        break;
+      }
+    }
+    final initialName =
+        existing?.name ?? (targetPath == '/' ? '/' : targetPath.split('/').last);
+    final name = await _promptFavoriteName(targetPath, initialName);
+    if (name == null || name.isEmpty || !mounted) return;
+    if (existing != null) {
+      existing.name = name;
+    } else {
+      list.add(FavoritePath(name: name, path: targetPath));
+    }
+    final updated = <String, List<FavoritePath>>{..._favorites, sid: list};
+    setState(() => _favorites = updated);
+    await SecureStore.instance.saveFavoritePaths(updated);
+  }
+
+  Future<String?> _materializePickedFile(PlatformFile file) async {
+    final path = file.path;
+    if (path != null && path.isNotEmpty) return path;
+    final tmpDir = await getTemporaryDirectory();
+    final safeName = file.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    final tmp = File(
+        '${tmpDir.path}/upload_${DateTime.now().microsecondsSinceEpoch}_$safeName');
+    await tmp.writeAsBytes(await file.readAsBytes(), flush: true);
+    return tmp.path;
+  }
+
+  /// 选择本地文件并上传到指定远端目录（冲突时先确认再入队）。
+  Future<void> _pickAndUpload(String directory) async {
+    final sftp = _sftp;
+    if (sftp == null) {
+      _snack('服务器未连接');
+      return;
+    }
+    List<PlatformFile> picked;
+    try {
+      picked = await FilePicker.pickFiles();
+    } catch (e) {
+      _snack('无法打开文件选择对话框: $e');
+      return;
+    }
+    if (picked.isEmpty || !mounted) return;
+    final files = <LocalUploadFile>[];
+    for (final f in picked) {
+      try {
+        final localPath = await _materializePickedFile(f);
+        if (localPath == null) continue;
+        final size = await f.length() ?? await File(localPath).length();
+        files.add(LocalUploadFile(
+          localPath: localPath,
+          fileName: f.name,
+          size: size,
+        ));
+      } catch (e) {
+        LogBus.instance.warn('Upload', '读取待上传文件失败 ${f.name}: $e');
+      }
+    }
+    if (!mounted) return;
+    if (files.isEmpty) {
+      _snack('无法读取所选文件');
+      return;
+    }
+
+    // 冲突提示：远端已存在同名项目时列出并确认（与 PC 版一致）
+    try {
+      final existing = await sftp.listdir(directory);
+      final names = existing.map((e) => e.filename).toSet();
+      final conflicts =
+          files.map((f) => f.fileName).where(names.contains).toSet().toList();
+      if (conflicts.isNotEmpty && mounted) {
+        final shown = conflicts.take(10).join('\n');
+        final more = conflicts.length > 10
+            ? '\n… 等 ${conflicts.length} 项'
+            : '';
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text('上传将覆盖/合并 ${conflicts.length} 项'),
+            content: Text('以下项目在远端已存在：\n$shown$more'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('继续'),
+              ),
+            ],
+          ),
+        );
+        if (ok != true) return;
+      }
+    } catch (e) {
+      if (mounted) _snack('上传失败: $e');
+      return;
+    }
+
+    final sid = _serverId;
+    if (sid == null || !mounted) return;
+    UploadManager.instance.enqueue(
+      getSftp: () async {
+        final session = AppState.instance.sessionOf(sid);
+        if (session == null || !session.isConnected) {
+          throw StateError('服务器未连接');
+        }
+        return session.sftp();
+      },
+      targetDirectory: directory,
+      files: files,
+    );
+  }
+
+  /// 选择本地文件夹并递归上传到指定远端目录（与 PC 版拖入文件夹上传等价）。
+  Future<void> _pickAndUploadFolder(String directory) async {
+    final sftp = _sftp;
+    if (sftp == null) {
+      _snack('服务器未连接');
+      return;
+    }
+    String? picked;
+    try {
+      // 需要可读的本地目录路径做递归上传；pickDirectory 返回 content:// URI，
+      // dart:io 无法直接遍历。
+      // ignore: deprecated_member_use
+      picked = await FilePicker.getDirectoryPath();
+    } catch (e) {
+      _snack('无法打开文件夹选择对话框: $e');
+      return;
+    }
+    if (picked == null || picked.isEmpty || !mounted) return;
+    final root = Directory(picked);
+    if (!await root.exists()) {
+      _snack('无法读取所选文件夹');
+      return;
+    }
+    final baseName = picked
+            .replaceAll('\\', '/')
+            .split('/')
+            .where((e) => e.isNotEmpty)
+            .lastOrNull ??
+        'folder';
+    // 预先校验目录可读（Android 分区存储可能拒绝读取部分目录）
+    try {
+      await root.list(followLinks: false).first;
+    } on StateError {
+      // 空目录是允许的，后续给出“文件夹为空”
+    } catch (e) {
+      _snack('无法读取所选文件夹: $e');
+      return;
+    }
+    final files = <LocalUploadFile>[];
+    final remoteDirs = <String>[];
+    String remoteChild(String base, String rel) =>
+        base == '/' ? '/$rel' : '$base/$rel';
+
+    Future<void> walk(Directory dir, String rel) async {
+      await for (final entity in dir.list(followLinks: false)) {
+        final name = entity.path
+            .replaceAll('\\', '/')
+            .split('/')
+            .where((e) => e.isNotEmpty)
+            .lastOrNull;
+        if (name == null || name.isEmpty) continue;
+        final childRel = '$rel/$name';
+        if (entity is Directory) {
+          remoteDirs.add(remoteChild(directory, childRel));
+          await walk(entity, childRel);
+        } else if (entity is File) {
+          files.add(LocalUploadFile(
+            localPath: entity.path,
+            fileName: name,
+            size: await entity.length(),
+            remoteRelativePath: childRel,
+          ));
+        }
+      }
+    }
+
+    try {
+      remoteDirs.add(remoteChild(directory, baseName));
+      await walk(root, baseName);
+    } catch (e) {
+      if (mounted) _snack('读取文件夹失败: $e');
+      return;
+    }
+    if (!mounted) return;
+    if (files.isEmpty) {
+      _snack('文件夹为空');
+      return;
+    }
+
+    try {
+      final existing = await sftp.listdir(directory);
+      final conflict = existing.any((e) => e.filename == baseName);
+      if (conflict && mounted) {
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('上传将覆盖/合并 1 项'),
+            content: Text('以下项目在远端已存在：\n$baseName'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('继续'),
+              ),
+            ],
+          ),
+        );
+        if (ok != true) return;
+      }
+    } catch (e) {
+      if (mounted) _snack('上传失败: $e');
+      return;
+    }
+
+    final sid = _serverId;
+    if (sid == null || !mounted) return;
+    UploadManager.instance.enqueue(
+      getSftp: () async {
+        final session = AppState.instance.sessionOf(sid);
+        if (session == null || !session.isConnected) {
+          throw StateError('服务器未连接');
+        }
+        return session.sftp();
+      },
+      targetDirectory: directory,
+      files: files,
+      remoteDirectories: remoteDirs,
+    );
+  }
+
+  /// 递归下载远端文件夹到本地指定目录。
+  Future<void> _downloadDirectoryAt(String remoteDir, String name) async {
+    final sftp = _sftp;
+    if (sftp == null) return;
+    final docs = await getApplicationDocumentsDirectory();
+    final savedDir = await SecureStore.instance.loadDownloadDir();
+    final defaultTarget = '${savedDir ?? '${docs.path}/downloads'}/$name';
+    if (!mounted) return;
+    final controller = TextEditingController(text: defaultTarget);
+    final target = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('下载文件夹'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: '保存到',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: const Text('下载'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (target == null || target.isEmpty || !mounted) return;
+    final targetRoot = Directory(target);
+    try {
+      await targetRoot.create(recursive: true);
+      await SecureStore.instance.saveDownloadDir(targetRoot.parent.path);
+    } catch (e) {
+      if (mounted) _snack('目录不可用: $e');
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _progressBytes = 0;
+      _progressTotal = 0;
+      _progressLabel = '下载 $name';
+    });
+    _armStallWatchdog('下载 $name');
+    try {
+      var filesDone = 0;
+      Future<void> downloadDir(String rDir, Directory lDir) async {
+        await lDir.create(recursive: true);
+        final entries = await sftp.listdir(rDir);
+        for (final entry in entries) {
+          if (entry.filename == '.' || entry.filename == '..') continue;
+          final childRemote = _join(rDir, entry.filename);
+          final childLocal =
+              '${lDir.path}${Platform.pathSeparator}${entry.filename}';
+          if (entry.attr.isDirectory && !entry.attr.isSymbolicLink) {
+            await downloadDir(childRemote, Directory(childLocal));
+            continue;
+          }
+          final sink = File(childLocal).openWrite();
+          var lastBytes = 0;
+          try {
+            await sftp.download(
+              childRemote,
+              sink,
+              onProgress: (bytes) {
+                final delta = bytes - lastBytes;
+                lastBytes = bytes;
+                _lastProgressAt = DateTime.now();
+                if (mounted && delta > 0) {
+                  setState(() => _progressBytes += delta);
+                }
+              },
+              closeDestination: true,
+            );
+          } finally {
+            try {
+              await sink.close();
+            } catch (_) {}
+          }
+          filesDone++;
+          if (mounted) {
+            setState(() =>
+                _progressLabel = '下载 $name（已完成 $filesDone 个文件）');
+          }
+        }
+      }
+
+      await downloadDir(remoteDir, targetRoot);
+      LogBus.instance.info('SFTP', '下载文件夹完成: $remoteDir → ${targetRoot.path}');
+      if (!mounted) return;
+      _snack('已下载文件夹到 ${targetRoot.path}');
+    } catch (e) {
+      LogBus.instance.error('SFTP', '下载文件夹失败: $e');
+      if (mounted) _snack('下载失败: $e');
+    } finally {
+      _disarmStallWatchdog();
+      if (mounted && _busy) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _downloadTab(int index) async {
+    if (index < 0 || index >= _tabs.length) return;
+    final tab = _tabs[index];
+    if (tab.serverId != _serverId || _sftp == null) {
+      _snack('请先切换到标签所属服务器（${tab.serverName}）');
+      return;
+    }
+    await _downloadAt(tab.path, tab.name, tab.size);
+  }
+
+  /// 文本/代码预览设置对话框：字体、字号、行高、字符间距、自动换行。
+  Future<void> _showViewerSettings() async {
+    var draft = _viewer;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          Widget caption(String text) => Padding(
+                padding: const EdgeInsets.only(top: 10, bottom: 2),
+                child: Text(text, style: Theme.of(ctx).textTheme.labelLarge),
+              );
+          return AlertDialog(
+            title: const Text('文本预览设置'),
+            content: SizedBox(
+              width: 360,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Text('字体'),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: DropdownButton<ViewerFontPref>(
+                            isExpanded: true,
+                            value: draft.fontPref,
+                            items: [
+                              for (final p in ViewerFontPref.values)
+                                DropdownMenuItem(
+                                  value: p,
+                                  child: Text(switch (p) {
+                                    ViewerFontPref.system => '系统默认',
+                                    ViewerFontPref.mono => '等宽字体',
+                                    ViewerFontPref.sans => '无衬线字体',
+                                  }),
+                                ),
+                            ],
+                            onChanged: (v) {
+                              if (v != null) {
+                                setLocal(() =>
+                                    draft = draft.copyWith(fontPref: v));
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    caption('字号（DIP）：${draft.fontSize.toStringAsFixed(0)}'),
+                    Slider(
+                      value: draft.fontSize.clamp(9, 28).toDouble(),
+                      min: 9,
+                      max: 28,
+                      divisions: 19,
+                      label: draft.fontSize.toStringAsFixed(0),
+                      onChanged: (v) => setLocal(
+                          () => draft = draft.copyWith(fontSize: v.roundToDouble())),
+                    ),
+                    caption('行高（DIP）：${draft.lineHeight.toStringAsFixed(0)}'),
+                    Slider(
+                      value: draft.lineHeight.clamp(12, 48).toDouble(),
+                      min: 12,
+                      max: 48,
+                      divisions: 36,
+                      label: draft.lineHeight.toStringAsFixed(0),
+                      onChanged: (v) => setLocal(() =>
+                          draft = draft.copyWith(lineHeight: v.roundToDouble())),
+                    ),
+                    caption('字符间距（1/1000 em）：${draft.letterSpacing}'),
+                    Slider(
+                      value: draft.letterSpacing.clamp(-100, 400).toDouble(),
+                      min: -100,
+                      max: 400,
+                      divisions: 50,
+                      label: '${draft.letterSpacing}',
+                      onChanged: (v) => setLocal(() => draft = draft.copyWith(
+                          letterSpacing: (v / 10).round() * 10)),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('自动换行'),
+                      value: draft.wordWrap,
+                      onChanged: (v) => setLocal(
+                          () => draft = draft.copyWith(wordWrap: v)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('应用'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (saved == true) {
+      setState(() => _viewer = draft);
+      await SecureStore.instance.saveViewerSettings(draft);
+    }
+  }
+
   /// 打开文件：已打开则激活标签，否则读取内容新建标签。
   Future<void> _openEntryAt(_TreeNode node) async {
     final sftp = _sftp;
@@ -648,6 +1290,7 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
           path: full,
           name: node.name,
           kind: kind,
+          size: size,
           imageBytes: bytes,
         ));
         return;
@@ -664,6 +1307,7 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
         path: full,
         name: node.name,
         kind: kind,
+        size: size,
         text: decodeTextBytes(bytes),
       ));
     } catch (e) {
@@ -759,11 +1403,6 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
   Future<void> _copyPath(int i) async {
     await Clipboard.setData(ClipboardData(text: _tabs[i].path));
     if (mounted) _snack('已复制路径: ${_tabs[i].path}');
-  }
-
-  Future<void> _changeFont(ViewerFontPref pref) async {
-    setState(() => _fontPref = pref);
-    await SecureStore.instance.saveViewerFontPref(pref.key);
   }
 
   /// 文本查看器滚轮倍率：调节滚轮滚动幅度（0.25x ~ 4x），
@@ -929,49 +1568,277 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
+    return Stack(
       children: [
-        _buildServerChips(),
-        const Divider(height: 1),
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final width = constraints.maxWidth;
-              final compact = width < 700;
-              final leftW = compact
-                  ? (width * 0.45).clamp(200.0, 280.0)
-                  : 300.0;
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOut,
-                    // 收起时保留窄把手（提供重新展开入口）
-                    width: _showLeft ? leftW : 32,
-                    child: _showLeft ? _buildLeftPanel() : _buildLeftRail(),
-                  ),
-                  const VerticalDivider(width: 1),
-                  Expanded(child: _buildRightPanel()),
-                ],
-              );
-            },
-          ),
-        ),
-        if (_busy)
-          LinearProgressIndicator(
-            value: _progressTotal > 0 ? _progressBytes / _progressTotal : null,
-          ),
-        if (_busy)
-          Padding(
-            padding: const EdgeInsets.all(6),
-            child: Text(
-              '$_progressLabel  '
-              '${_progressTotal > 0 ? '${_fmtSize(_progressBytes)} / ${_fmtSize(_progressTotal)}' : ''}',
-              style: Theme.of(context).textTheme.bodySmall,
+        Column(
+          children: [
+            _buildServerChips(),
+            if (_serverFavorites.isNotEmpty) _buildFavoritesBar(),
+            const Divider(height: 1),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth;
+                  final compact = width < 700;
+                  final leftW = compact
+                      ? (width * 0.45).clamp(200.0, 280.0)
+                      : 300.0;
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOut,
+                        // 收起时保留窄把手（提供重新展开入口）
+                        width: _showLeft ? leftW : 32,
+                        child:
+                            _showLeft ? _buildLeftPanel() : _buildLeftRail(),
+                      ),
+                      const VerticalDivider(width: 1),
+                      Expanded(child: _buildRightPanel()),
+                    ],
+                  );
+                },
+              ),
             ),
+            if (_busy)
+              LinearProgressIndicator(
+                value:
+                    _progressTotal > 0 ? _progressBytes / _progressTotal : null,
+              ),
+            if (_busy)
+              Padding(
+                padding: const EdgeInsets.all(6),
+                child: Text(
+                  '$_progressLabel  '
+                  '${_progressTotal > 0 ? '${_fmtSize(_progressBytes)} / ${_fmtSize(_progressTotal)}' : ''}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+          ],
+        ),
+        if (_showUploadCapsule)
+          Positioned(
+            right: 16,
+            bottom: 16,
+            child: _buildUploadCapsule(),
           ),
       ],
+    );
+  }
+
+  /// 常用路径条（按服务器隔离，与 PC 版一致）。
+  Widget _buildFavoritesBar() {
+    final list = _serverFavorites;
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      height: 40,
+      color: scheme.surfaceContainerLow,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Row(
+        children: [
+          Text(
+            '常用路径',
+            style: Theme.of(context)
+                .textTheme
+                .labelSmall
+                ?.copyWith(color: scheme.outline),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (final favorite in list)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Tooltip(
+                      message: favorite.path,
+                      child: ActionChip(
+                        label: Text(
+                          favorite.name,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _sftp == null
+                            ? null
+                            : () => _setRootTo(favorite.path),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 上传胶囊：上传中显示进度，点击打开上传详情队列。
+  Widget _buildUploadCapsule() {
+    final uploads = UploadManager.instance;
+    final running = uploads.isRunning;
+    final paused = uploads.isPaused;
+    final failed = uploads.failed > 0;
+    final Widget leading;
+    if (running && !paused) {
+      leading = SizedBox(
+        width: 16,
+        height: 16,
+        child: CircularProgressIndicator(
+          strokeWidth: 2,
+          value: uploads.current?.progress,
+        ),
+      );
+    } else {
+      leading = Icon(
+        running
+            ? Icons.pause_circle_outline
+            : (failed ? Icons.error_outline : Icons.check_circle_outline),
+        size: 18,
+        color: failed && !running
+            ? Theme.of(context).colorScheme.error
+            : Theme.of(context).colorScheme.primary,
+      );
+    }
+    return Material(
+      elevation: 6,
+      borderRadius: BorderRadius.circular(22),
+      color: Theme.of(context).colorScheme.surfaceContainerHigh,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: _showUploadDetails,
+        child: Container(
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              leading,
+              const SizedBox(width: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 300),
+                child: Text(
+                  uploads.summaryText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 上传详情：任务列表 + 暂停/继续/取消（与 PC 版上传胶囊详情对应）。
+  Future<void> _showUploadDetails() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetCtx) => AnimatedBuilder(
+        animation: UploadManager.instance,
+        builder: (ctx, _) {
+          final uploads = UploadManager.instance;
+          final maxHeight = MediaQuery.of(sheetCtx).size.height * 0.55;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '上传队列 · ${uploads.finished}/${uploads.total}',
+                          style: Theme.of(ctx).textTheme.titleMedium,
+                        ),
+                      ),
+                      if (uploads.isRunning) ...[
+                        TextButton(
+                          onPressed: uploads.togglePause,
+                          child: Text(uploads.isPaused ? '继续' : '暂停'),
+                        ),
+                        TextButton(
+                          onPressed: uploads.cancelAll,
+                          child: const Text('取消'),
+                        ),
+                      ] else
+                        TextButton(
+                          onPressed: () {
+                            uploads.clearHistory();
+                            Navigator.pop(ctx);
+                          },
+                          child: const Text('清除记录'),
+                        ),
+                    ],
+                  ),
+                  const Divider(height: 1),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: maxHeight),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: uploads.items.length,
+                      itemBuilder: (c, i) {
+                        final item = uploads.items[i];
+                        final percent =
+                            '${(item.progress * 100).toStringAsFixed(0)}%';
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            item.fileName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.remotePath,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              const SizedBox(height: 4),
+                              LinearProgressIndicator(
+                                value: item.status == UploadItemStatus.failed
+                                    ? 0
+                                    : item.progress,
+                              ),
+                            ],
+                          ),
+                          trailing: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(item.statusText),
+                              Text(
+                                item.status == UploadItemStatus.uploading ||
+                                        item.status ==
+                                            UploadItemStatus.paused
+                                    ? percent
+                                    : (item.status == UploadItemStatus.failed
+                                        ? (item.error ?? '')
+                                        : ''),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(ctx).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -1080,6 +1947,8 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
           IconButton(
             tooltip: '回到上级目录（作为树根）',
             visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             iconSize: 16,
             icon: const Icon(Icons.arrow_upward),
             onPressed: _sftp == null || atRoot
@@ -1089,6 +1958,8 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
           IconButton(
             tooltip: '刷新文件树',
             visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             iconSize: 16,
             icon: const Icon(Icons.refresh),
             onPressed: _sftp == null ? null : _loadRoot,
@@ -1096,13 +1967,46 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
           IconButton(
             tooltip: '在当前目录新建文件夹',
             visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             iconSize: 16,
             icon: const Icon(Icons.create_new_folder_outlined),
             onPressed: _sftp == null ? null : () => _mkdirIn(_path),
           ),
+          PopupMenuButton<String>(
+            tooltip: '更多操作',
+            padding: EdgeInsets.zero,
+            icon: const Icon(Icons.more_horiz, size: 16),
+            style: IconButton.styleFrom(
+              minimumSize: const Size(32, 32),
+              maximumSize: const Size(32, 32),
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            enabled: _sftp != null,
+            onSelected: (v) {
+              switch (v) {
+                case 'upload_files':
+                  _pickAndUpload(_path);
+                case 'upload_folder':
+                  _pickAndUploadFolder(_path);
+                case 'collapse':
+                  _collapseAll();
+              }
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem(
+                  value: 'upload_files', child: Text('上传文件到当前目录…')),
+              PopupMenuItem(
+                  value: 'upload_folder', child: Text('上传文件夹到当前目录…')),
+              PopupMenuItem(value: 'collapse', child: Text('全部折叠')),
+            ],
+          ),
           IconButton(
             tooltip: '收起文件栏',
             visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             iconSize: 16,
             icon: const Icon(Icons.close_fullscreen),
             onPressed: () => setState(() => _showLeft = false),
@@ -1233,6 +2137,7 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
       return const Center(child: Text('空目录'));
     }
     return ListView(
+      controller: _treeScroll,
       padding: const EdgeInsets.symmetric(vertical: 2),
       children: kids,
     );
@@ -1252,6 +2157,30 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
   }
 
   /// VS Code 风格树行：缩进 + 展开箭头 + 图标 + 名称 + 操作菜单。
+  Widget _buildNodeIcon(_TreeNode node, bool isLink) {
+    final asset = FileIconTheme.iconAsset(node.name, node.isDir, node.expanded);
+    if (asset != null && !isLink) {
+      return SvgPicture.asset(
+        asset,
+        width: 16,
+        height: 16,
+        placeholderBuilder: (_) => _fallbackNodeIcon(node, isLink),
+      );
+    }
+    return _fallbackNodeIcon(node, isLink);
+  }
+
+  Widget _fallbackNodeIcon(_TreeNode node, bool isLink) {
+    final scheme = Theme.of(context).colorScheme;
+    return Icon(
+      node.isDir
+          ? (node.expanded ? Icons.folder_open : Icons.folder)
+          : _iconFor(node.name, isLink),
+      size: 15,
+      color: node.isDir ? Colors.amber.shade700 : scheme.onSurfaceVariant,
+    );
+  }
+
   Widget _buildNodeRow(_TreeNode node, int depth) {
     final scheme = Theme.of(context).colorScheme;
     final selected = _selectedPath == node.path;
@@ -1278,15 +2207,7 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
             else
               const SizedBox(width: 15),
             const SizedBox(width: 2),
-            Icon(
-              isDir
-                  ? (node.expanded ? Icons.folder_open : Icons.folder)
-                  : _iconFor(node.name, isLink),
-              size: 15,
-              color: isDir
-                  ? Colors.amber.shade700
-                  : scheme.onSurfaceVariant,
-            ),
+            _buildNodeIcon(node, isLink),
             const SizedBox(width: 5),
             Expanded(
               child: Text(
@@ -1312,8 +2233,20 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
               onSelected: (v) {
                 switch (v) {
                   case 'download':
-                    _downloadAt(node.path, node.name,
-                        sftpName?.attr.size ?? 0);
+                    if (isDir) {
+                      _downloadDirectoryAt(node.path, node.name);
+                    } else {
+                      _downloadAt(node.path, node.name,
+                          sftpName?.attr.size ?? 0);
+                    }
+                  case 'copy_path':
+                    _copyNodePath(node.path);
+                  case 'favorite':
+                    _addFavoriteAt(isDir ? node.path : _parentOf(node.path));
+                  case 'upload':
+                    _pickAndUpload(isDir ? node.path : _parentOf(node.path));
+                  case 'upload_folder':
+                    _pickAndUploadFolder(node.path);
                   case 'rename':
                     _renameAt(node.path, node.name);
                   case 'delete':
@@ -1322,16 +2255,30 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
                   case 'props':
                     if (sftpName != null) _showPropsAt(sftpName, node.path);
                   case 'terminal':
-                    _openTerminalAt(node.path);
+                    _openTerminalAt(isDir ? node.path : _parentOf(node.path));
                 }
               },
               itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: 'terminal',
+                  child: Text(isDir ? '在此处打开终端' : '在所在目录打开终端'),
+                ),
+                const PopupMenuItem(value: 'copy_path', child: Text('复制路径')),
+                const PopupMenuItem(
+                    value: 'favorite', child: Text('添加到常用路径…')),
+                PopupMenuItem(
+                  value: 'upload',
+                  child: Text(isDir ? '上传文件到此处…' : '上传文件到所在目录…'),
+                ),
                 if (isDir)
                   const PopupMenuItem(
-                      value: 'terminal', child: Text('在此打开终端')),
-                if (!isDir)
-                  const PopupMenuItem(
-                      value: 'download', child: Text('下载到本地')),
+                    value: 'upload_folder',
+                    child: Text('上传文件夹到此处…'),
+                  ),
+                PopupMenuItem(
+                  value: 'download',
+                  child: Text(isDir ? '下载文件夹' : '下载到本地'),
+                ),
                 const PopupMenuItem(value: 'rename', child: Text('重命名')),
                 const PopupMenuItem(value: 'delete', child: Text('删除')),
                 const PopupMenuItem(value: 'props', child: Text('属性')),
@@ -1384,29 +2331,23 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
               onPressed: () => _reloadTab(_activeTab),
             ),
             IconButton(
+              tooltip: '下载当前文件',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.download, size: 18),
+              onPressed: () => _downloadTab(_activeTab),
+            ),
+            IconButton(
               tooltip: '关闭全部标签',
               visualDensity: VisualDensity.compact,
               icon: const Icon(Icons.close_fullscreen, size: 18),
               onPressed: _closeAll,
             ),
             if (isText)
-              PopupMenuButton<ViewerFontPref>(
-                tooltip: '字体',
-                icon: const Icon(Icons.format_size, size: 18),
-                initialValue: _fontPref,
-                onSelected: _changeFont,
-                itemBuilder: (context) => [
-                  for (final p in ViewerFontPref.values)
-                    CheckedPopupMenuItem(
-                      value: p,
-                      checked: _fontPref == p,
-                      child: Text(switch (p) {
-                        ViewerFontPref.system => '系统默认',
-                        ViewerFontPref.mono => '等宽字体',
-                        ViewerFontPref.sans => '无衬线字体',
-                      }),
-                    ),
-                ],
+              IconButton(
+                tooltip: '文本预览设置（字体/字号/行高/换行）',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.tune, size: 18),
+                onPressed: _showViewerSettings,
               ),
             if (isText)
               IconButton(
@@ -1540,7 +2481,7 @@ class _RemoteFileTabsTabState extends State<RemoteFileTabsTab> {
           key: key,
           name: tab.name,
           content: tab.text,
-          fontPref: _fontPref,
+          settings: _viewer,
         );
       case _TabKind.markdown:
         return RemoteMarkdownView(

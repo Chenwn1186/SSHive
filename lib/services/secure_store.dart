@@ -2,8 +2,11 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../models/dsh_url_cache.dart';
+import '../models/favorite_path.dart';
 import '../models/server_config.dart';
 import '../models/tunnel_config.dart';
+import 'font_config.dart';
 import 'log_bus.dart';
 
 /// 配置持久化：全部数据加密存放于系统安全存储
@@ -26,6 +29,10 @@ class SecureStore {
   static const _viewerScrollKey = 'sshagent_viewer_scroll_factor';
   static const _downloadDirKey = 'sshagent_download_dir';
   static const _webSessionsKey = 'sshagent_web_sessions';
+  static const _favoritePathsKey = 'sshagent_favorite_paths';
+  static const _dshCacheKey = 'sshagent_dsh_url_cache';
+  static const _skippedVersionKey = 'sshagent_skipped_version';
+  static const _viewerSettingsKey = 'sshagent_viewer_settings';
 
   // flutter_secure_storage 11.x：Android 端默认即 Keystore 加密
   static const _storage = FlutterSecureStorage();
@@ -215,5 +222,129 @@ class SecureStore {
 
   Future<void> saveWebSessions(Map<String, dynamic> data) async {
     await _storage.write(key: _webSessionsKey, value: jsonEncode(data));
+  }
+
+  // ---------------------------------------------------------------------
+  // 文件管理器：按服务器隔离的常用路径
+  // ---------------------------------------------------------------------
+
+  Future<Map<String, List<FavoritePath>>> loadFavoritePaths() async {
+    try {
+      final raw = await _storage.read(key: _favoritePathsKey);
+      if (raw == null || raw.isEmpty) return {};
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return {};
+      final result = <String, List<FavoritePath>>{};
+      decoded.forEach((serverId, value) {
+        if (value is List) {
+          result[serverId.toString()] = value
+              .whereType<Map>()
+              .map((e) => FavoritePath.fromJson(Map<String, dynamic>.from(e)))
+              .where((e) => e.path.isNotEmpty)
+              .toList();
+        }
+      });
+      return result;
+    } catch (e) {
+      LogBus.instance.error('Store', '读取常用路径失败: $e');
+      return {};
+    }
+  }
+
+  Future<void> saveFavoritePaths(Map<String, List<FavoritePath>> map) async {
+    await _storage.write(
+      key: _favoritePathsKey,
+      value: jsonEncode(map.map((serverId, list) =>
+          MapEntry(serverId, list.map((e) => e.toJson()).toList()))),
+    );
+  }
+
+  // ---------------------------------------------------------------------
+  // dsh-web 地址缓存（journal 轮转兜底）
+  // ---------------------------------------------------------------------
+
+  Future<Map<String, DshUrlCacheEntry>> loadDshUrlCache() async {
+    try {
+      final raw = await _storage.read(key: _dshCacheKey);
+      if (raw == null || raw.isEmpty) return {};
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return {};
+      final result = <String, DshUrlCacheEntry>{};
+      decoded.forEach((serverId, value) {
+        if (value is Map) {
+          final entry =
+              DshUrlCacheEntry.fromJson(Map<String, dynamic>.from(value));
+          if (entry.url.isNotEmpty && entry.serviceStartedAt.isNotEmpty) {
+            result[serverId.toString()] = entry;
+          }
+        }
+      });
+      return result;
+    } catch (e) {
+      LogBus.instance.error('Store', '读取 dsh-web 地址缓存失败: $e');
+      return {};
+    }
+  }
+
+  Future<void> saveDshUrlCache(Map<String, DshUrlCacheEntry> map) async {
+    await _storage.write(
+      key: _dshCacheKey,
+      value: jsonEncode(map.map((serverId, entry) =>
+          MapEntry(serverId, entry.toJson()))),
+    );
+  }
+
+  // ---------------------------------------------------------------------
+  // 忽略的更新版本（自动检查跳过该版本）
+  // ---------------------------------------------------------------------
+
+  Future<String?> loadSkippedVersion() async {
+    try {
+      return await _storage.read(key: _skippedVersionKey);
+    } catch (e) {
+      LogBus.instance.error('Store', '读取已忽略版本失败: $e');
+      return null;
+    }
+  }
+
+  Future<void> saveSkippedVersion(String? version) async {
+    if (version == null || version.isEmpty) {
+      await _storage.delete(key: _skippedVersionKey);
+      return;
+    }
+    await _storage.write(key: _skippedVersionKey, value: version);
+  }
+
+  // ---------------------------------------------------------------------
+  // 文本预览设置（字号/行高/字符间距/换行；字体仍沿用旧 key）
+  // ---------------------------------------------------------------------
+
+  Future<ViewerSettings> loadViewerSettings() async {
+    final fontPref = ViewerFontPref.fromKey(await loadViewerFontPref());
+    try {
+      final raw = await _storage.read(key: _viewerSettingsKey);
+      if (raw == null || raw.isEmpty) {
+        return ViewerSettings(fontPref: fontPref);
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        return ViewerSettings(fontPref: fontPref);
+      }
+      return ViewerSettings.fromJson(
+        Map<String, dynamic>.from(decoded),
+        fontPref: fontPref,
+      );
+    } catch (e) {
+      LogBus.instance.error('Store', '读取文本预览设置失败: $e');
+      return ViewerSettings(fontPref: fontPref);
+    }
+  }
+
+  Future<void> saveViewerSettings(ViewerSettings settings) async {
+    await saveViewerFontPref(settings.fontPref.key);
+    await _storage.write(
+      key: _viewerSettingsKey,
+      value: jsonEncode(settings.toJson()),
+    );
   }
 }

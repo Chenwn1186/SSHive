@@ -9,6 +9,7 @@ class CodeEditorStyle {
     this.fontFamily,
     this.fontFamilyFallback,
     this.fontHeight,
+    this.letterSpacing,
     this.textColor,
     this.hintTextColor,
     this.backgroundColor,
@@ -89,6 +90,9 @@ class CodeEditorStyle {
   /// See [StrutStyle] and [TextHeightBehavior] for further control of line
   /// height at the paragraph level.
   final double? fontHeight;
+
+  /// The letter spacing to use when painting the text (in logical pixels).
+  final double? letterSpacing;
 
   /// The color to use when painting the text.
   ///
@@ -498,6 +502,7 @@ class _CodeEditorState extends State<CodeEditor> {
       fontFamily: widget.style?.fontFamily,
       fontFamilyFallback: widget.style?.fontFamilyFallback,
       height: widget.style?.fontHeight ?? _kDefaultFontHeight,
+      letterSpacing: widget.style?.letterSpacing,
     );
     final bool readOnly = widget.readOnly ?? false;
     final bool autofocus = widget.autofocus ?? true;

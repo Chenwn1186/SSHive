@@ -65,4 +65,26 @@ void main() {
       expect(DshDiscovery.isLoopbackHost(''), isFalse);
     });
   });
+
+  group('DshDiscovery.cacheMatches', () {
+    test('服务启动时间一致才算有效', () {
+      expect(
+        DshDiscovery.cacheMatches(
+            '2026-12-25 10:00:00', '2026-12-25 10:00:00'),
+        isTrue,
+      );
+      expect(
+        DshDiscovery.cacheMatches(
+            ' 2026-12-25 10:00:00 ', '2026-12-25 10:00:00'),
+        isTrue,
+      );
+      expect(
+        DshDiscovery.cacheMatches(
+            '2026-12-25 10:00:00', '2026-12-25 10:05:00'),
+        isFalse,
+      );
+      expect(DshDiscovery.cacheMatches('', 'x'), isFalse);
+      expect(DshDiscovery.cacheMatches(null, 'x'), isFalse);
+    });
+  });
 }

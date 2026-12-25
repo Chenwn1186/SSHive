@@ -7,6 +7,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:re_editor/re_editor.dart';
 
 import 'services/app_state.dart';
+import 'services/file_icon_theme.dart';
 import 'services/log_bus.dart';
 import 'services/secure_store.dart';
 import 'services/web_scroll_config.dart';
@@ -68,6 +69,8 @@ Future<void> main() async {
   }
   // 还原上次打开的网页标签（页面重新加载，Cookie 保留登录态）
   await WebSessionManager.instance.restore();
+  // 文件管理器图标主题（VS Code Material Icon Theme，与 PC 版同源）
+  await FileIconTheme.load();
   // 后台保活：若上次开启则恢复前台服务（内部有 Android 守卫）
   await AppState.instance.restoreBackgroundKeepAlive();
   // 自动连接标记了 autoConnect 的服务器（内部也会自动启动 autoStart 隧道）

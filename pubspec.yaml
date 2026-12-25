@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.0.1+9
+version: 2.0.2+10
 
 environment:
   sdk: ^3.11.5
@@ -48,6 +48,8 @@ dependencies:
   # （注意：6.2.0 正式版尚未发布，镜像与官方源均止于 beta.3）
   flutter_inappwebview: 6.2.0-beta.3
   chinese_font_library: ^1.2.0
+  file_picker: ^13.6.3
+  flutter_svg: ^2.6.0
   # 终端：改用 xterm.js 6.0.0（WebView 承载），离线资产在 assets/xterm/，
   # 宿主页与 JS↔Dart 桥见 lib/services/xterm_page.dart。
   # 旧的 kterm 终端已移除（不再依赖 third_party/kterm）。
@@ -104,6 +106,7 @@ flutter:
   assets:
     - assets/md_viewer/
     - assets/xterm/
+    - assets/icons/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

@@ -11,6 +11,7 @@ import '../models/tunnel_config.dart';
 import '../services/app_state.dart';
 import '../services/file_browser_controller.dart';
 import '../services/log_bus.dart';
+import '../services/secure_store.dart';
 import '../services/ssh_session.dart';
 import '../services/terminal_manager.dart';
 import '../services/tunnel_runtime.dart';
@@ -50,6 +51,31 @@ class _HomePageState extends State<HomePage>
     TerminalManager.instance.addListener(_onTerminalSessionsChanged);
     // 监听文件浏览器的"请求切到文件 Tab"（如服务器卡片点"文件"）
     FileBrowserController.instance.addListener(_onFileBrowserChanged);
+    _skippedVersionLoad =
+        SecureStore.instance.loadSkippedVersion().then((v) {
+      _skippedVersion = v;
+    }).catchError((_) {});
+    // 启动后静默检查一次更新（对应 PC 版启动检查 + 徽标，不打扰用户）
+    WidgetsBinding.instance.addPostFrameCallback((_) => _silentCheckUpdate());
+  }
+
+  UpdateInfo? _availableUpdate;
+  String? _skippedVersion;
+  Future<void>? _skippedVersionLoad;
+
+  /// 启动静默检查更新：发现新版本且未被忽略时，在设置菜单上显示角标。
+  Future<void> _silentCheckUpdate() async {
+    try {
+      final info = await UpdateService.check();
+      if (!mounted || info.status != UpdateStatus.available) return;
+      try {
+        await _skippedVersionLoad;
+      } catch (_) {}
+      if (!mounted || _skippedVersion == info.latestVersion) return;
+      setState(() => _availableUpdate = info);
+    } catch (_) {
+      // 启动检查失败不影响使用
+    }
   }
 
   /// 终端 Tab 在 TabBar 中的位置（"服务器/隧道/网页/终端/文件/日志"）
@@ -260,10 +286,14 @@ class _HomePageState extends State<HomePage>
         final actionLabel = !canAutoUpdate
             ? '打开发布页'
             : (Platform.isAndroid ? '下载并安装' : '下载并更新');
+        final skipped = _skippedVersion == info.latestVersion;
+        if (!mounted) return;
         await showDialog<void>(
           context: context,
           builder: (ctx) => AlertDialog(
-            title: Text('发现新版本 v${info.latestVersion}'),
+            title: Text(skipped
+                ? '已忽略版本 v${info.latestVersion}'
+                : '发现新版本 v${info.latestVersion}'),
             content: SizedBox(
               width: 420,
               child: Column(
@@ -288,25 +318,48 @@ class _HomePageState extends State<HomePage>
               ),
             ),
             actions: [
+              if (!skipped)
+                TextButton(
+                  onPressed: () {
+                    setState(() {
+                      _skippedVersion = info.latestVersion;
+                      _availableUpdate = null;
+                    });
+                    unawaited(SecureStore.instance
+                        .saveSkippedVersion(info.latestVersion)
+                        .catchError((_) {}));
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  child: const Text('忽略此版本'),
+                ),
+              if (skipped && info.releaseUrl != null)
+                TextButton(
+                  onPressed: () {
+                    launchUrl(Uri.parse(info.releaseUrl!),
+                        mode: LaunchMode.externalApplication);
+                  },
+                  child: const Text('打开发布页'),
+                ),
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
                 child: const Text('稍后'),
               ),
-              FilledButton(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  if (canAutoUpdate) {
-                    _downloadAndApply(info);
-                  } else {
-                    final url = info.releaseUrl;
-                    if (url != null) {
-                      launchUrl(Uri.parse(url),
-                          mode: LaunchMode.externalApplication);
+              if (!skipped)
+                FilledButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    if (canAutoUpdate) {
+                      _downloadAndApply(info);
+                    } else {
+                      final url = info.releaseUrl;
+                      if (url != null) {
+                        launchUrl(Uri.parse(url),
+                            mode: LaunchMode.externalApplication);
+                      }
                     }
-                  }
-                },
-                child: Text(actionLabel),
-              ),
+                  },
+                  child: Text(actionLabel),
+                ),
             ],
           ),
         );
@@ -577,6 +630,11 @@ class _HomePageState extends State<HomePage>
           ),
           PopupMenuButton<String>(
             tooltip: '设置',
+            icon: Badge(
+              isLabelVisible: _availableUpdate != null,
+              smallSize: 8,
+              child: const Icon(Icons.more_vert),
+            ),
             onSelected: (value) async {
               if (value == 'keepalive') {
                 await app.setBackgroundKeepAlive(!app.backgroundKeepAlive);

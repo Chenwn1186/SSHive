@@ -41,3 +41,79 @@ enum ViewerFontPref {
       return (fontFamily: 'sans-serif', fallback: kCjkFallback);
   }
 }
+
+/// 文本/代码预览设置（与 PC 版对齐：字体、字号、行高、字符间距、自动换行）。
+class ViewerSettings {
+  const ViewerSettings({
+    this.fontPref = ViewerFontPref.mono,
+    this.fontSize = 13,
+    this.lineHeight = 20,
+    this.letterSpacing = 0,
+    this.wordWrap = false,
+  });
+
+  final ViewerFontPref fontPref;
+
+  /// 字号（DIP）。
+  final double fontSize;
+
+  /// 行高（DIP）。re_editor 需要的是行高相对字号的倍数。
+  final double lineHeight;
+
+  /// 字符间距（1/1000 em，0 = 默认）。
+  final int letterSpacing;
+
+  /// 是否自动换行。
+  final bool wordWrap;
+
+  /// re_editor 的 fontHeight（必须 >= 1.0）。
+  double get fontHeight =>
+      fontSize > 0 ? (lineHeight / fontSize).clamp(1.0, 4.0) : 1.0;
+
+  /// 字符间距换算为 Flutter 的 letterSpacing（逻辑像素）。
+  double get letterSpacingPx => fontSize * letterSpacing / 1000.0;
+
+  ViewerSettings copyWith({
+    ViewerFontPref? fontPref,
+    double? fontSize,
+    double? lineHeight,
+    int? letterSpacing,
+    bool? wordWrap,
+  }) =>
+      ViewerSettings(
+        fontPref: fontPref ?? this.fontPref,
+        fontSize: fontSize ?? this.fontSize,
+        lineHeight: lineHeight ?? this.lineHeight,
+        letterSpacing: letterSpacing ?? this.letterSpacing,
+        wordWrap: wordWrap ?? this.wordWrap,
+      );
+
+  /// 只序列化字体偏好之外的字段（字偏好的存储键沿用历史 key）。
+  Map<String, dynamic> toJson() => {
+        'fontSize': fontSize,
+        'lineHeight': lineHeight,
+        'letterSpacing': letterSpacing,
+        'wordWrap': wordWrap,
+      };
+
+  factory ViewerSettings.fromJson(
+    Map<String, dynamic> json, {
+    ViewerFontPref? fontPref,
+  }) {
+    double readDouble(String key, double fallback) {
+      final v = json[key];
+      if (v is num) return v.toDouble();
+      return fallback;
+    }
+
+    return ViewerSettings(
+      fontPref: fontPref ?? ViewerFontPref.mono,
+      fontSize: readDouble('fontSize', 13).clamp(9, 28).toDouble(),
+      lineHeight: readDouble('lineHeight', 20).clamp(12, 48).toDouble(),
+      letterSpacing:
+          (json['letterSpacing'] is num ? (json['letterSpacing'] as num).toInt() : 0)
+              .clamp(-100, 400),
+      wordWrap: json['wordWrap'] == true,
+    );
+  }
+}

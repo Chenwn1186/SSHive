@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import '../models/dsh_url_cache.dart';
 import '../models/tunnel_config.dart';
 import 'app_state.dart';
 import 'log_bus.dart';
+import 'secure_store.dart';
 
 /// 服务器上的 deepseek harness（dsh-web）访问地址。
 ///
@@ -30,6 +32,12 @@ class DshEndpoint {
 
   /// 匹配/新建的隧道 id（用于确认隧道确实在跑）
   String? tunnelId;
+
+  /// dsh-web 本次启动时间（journal 轮转时用于判断缓存 token 是否仍有效）。
+  String? serviceStartedAt;
+
+  /// 地址来自本地缓存（journal 里已取不到）。
+  bool fromCache = false;
 
   /// 本地隧道是否已就绪（仅表示地址可拼出来，不代表隧道正在监听，
   /// 真正可用性由 [DshDiscovery.ensureLocalUrl] 保证）
@@ -61,6 +69,19 @@ class DshDiscovery {
   static const String activeCommand =
       'XDG_RUNTIME_DIR=/run/user/\$(id -u) systemctl --user is-active dsh-web';
 
+  /// 只查本次启动之后的日志（ActiveEnterTimestamp 起点）。
+  ///
+  /// dsh-web 长期不重启时，启动时打印的 token 地址会被 journal 轮转掉；
+  /// 按启动时间取范围更稳。
+  static const String journalSinceStartCommand =
+      'journalctl --user -u dsh-web --no-pager --since '
+      '"\$(XDG_RUNTIME_DIR=/run/user/\$(id -u) systemctl --user show dsh-web -p ActiveEnterTimestamp --value)" '
+      '2>/dev/null | grep -oE \'http://[^ ]*token=[A-Za-z0-9_-]+\' | tail -1';
+
+  /// dsh-web 本次启动时间（systemd 输出原样字符串）。
+  static const String startTimeCommand =
+      'XDG_RUNTIME_DIR=/run/user/\$(id -u) systemctl --user show dsh-web -p ActiveEnterTimestamp --value 2>/dev/null';
+
   /// 在指定服务器上查询 dsh-web 地址；查不到返回 null（不抛异常）。
   static Future<DshEndpoint?> fetch(
     String serverId,
@@ -78,17 +99,28 @@ class DshDiscovery {
         );
         return null;
       }
-      final out = await session.runCommand(journalCommand);
-      final url = extractUrl(out);
+      final startedAt = (await session.runCommand(startTimeCommand)).trim();
+
+      // 先按服务启动时间取（避免全量日志被轮转），取不到再退回全量
+      var out = await session.runCommand(journalSinceStartCommand);
+      var url = extractUrl(out);
       if (url == null) {
-        LogBus.instance.debug('DSH', '$serverName: 日志中未找到 dsh-web 地址');
+        out = await session.runCommand(journalCommand);
+        url = extractUrl(out);
+      }
+      if (url == null) {
+        LogBus.instance.warn(
+          'DSH',
+          '$serverName: dsh-web 正在运行，但 journal 中找不到带 token 的地址'
+          '（启动日志可能已被轮转）。在服务器上重启 dsh-web 后会重新打印一条。',
+        );
         return null;
       }
       final ep = DshEndpoint(
         serverId: serverId,
         serverName: serverName,
         rawUrl: url,
-      );
+      )..serviceStartedAt = startedAt.isEmpty ? null : startedAt;
       matchExistingTunnel(ep);
       LogBus.instance.info(
         'DSH',
@@ -108,6 +140,81 @@ class DshDiscovery {
         RegExp(r'http://\S*token=[A-Za-z0-9_-]+').allMatches(output);
     if (matches.isEmpty) return null;
     return Uri.tryParse(matches.last.group(0)!);
+  }
+
+  /// 获取 dsh-web 地址：优先从 journal 读；读不到（启动日志被轮转）时，
+  /// 只有在服务启动时间未变的情况下才复用上次缓存（token 不会变）。
+  static Future<DshEndpoint?> fetchWithCache(
+    String serverId,
+    String serverName,
+  ) async {
+    final endpoint = await fetch(serverId, serverName);
+    if (endpoint != null) {
+      await _remember(endpoint);
+      return endpoint;
+    }
+
+    final session = AppState.instance.sessionOf(serverId);
+    if (session == null || !session.isConnected) return null;
+    final cache = await SecureStore.instance.loadDshUrlCache();
+    final cached = cache[serverId];
+    if (cached == null) return null;
+
+    final raw = Uri.tryParse(cached.url);
+    if (raw == null) {
+      cache.remove(serverId);
+      await SecureStore.instance.saveDshUrlCache(cache);
+      return null;
+    }
+
+    try {
+      final currentStart = (await session.runCommand(startTimeCommand)).trim();
+      if (!cacheMatches(cached.serviceStartedAt, currentStart)) {
+        cache.remove(serverId);
+        await SecureStore.instance.saveDshUrlCache(cache);
+        LogBus.instance.info('DSH', '$serverName: 缓存地址已失效（服务重启过），已丢弃');
+        return null;
+      }
+      final ep = DshEndpoint(
+        serverId: serverId,
+        serverName: serverName,
+        rawUrl: raw,
+      )
+        ..serviceStartedAt = cached.serviceStartedAt
+        ..fromCache = true;
+      matchExistingTunnel(ep);
+      LogBus.instance.info(
+        'DSH',
+        '$serverName: journal 中取不到 token，改用缓存地址 ${raw.host}:${raw.port}（服务未重启）',
+      );
+      return ep;
+    } catch (e) {
+      LogBus.instance.warn('DSH', '$serverName: 读取缓存地址校验失败: $e');
+      return null;
+    }
+  }
+
+  /// 缓存的 token 是否仍有效：只有服务启动时间完全一致才成立。
+  static bool cacheMatches(String? cachedStart, String? currentStart) =>
+      cachedStart != null &&
+      cachedStart.trim().isNotEmpty &&
+      currentStart != null &&
+      currentStart.trim().isNotEmpty &&
+      cachedStart.trim() == currentStart.trim();
+
+  static Future<void> _remember(DshEndpoint endpoint) async {
+    final startedAt = endpoint.serviceStartedAt;
+    if (startedAt == null || startedAt.isEmpty) return;
+    try {
+      final cache = await SecureStore.instance.loadDshUrlCache();
+      cache[endpoint.serverId] = DshUrlCacheEntry(
+        url: endpoint.rawUrl.toString(),
+        serviceStartedAt: startedAt,
+      );
+      await SecureStore.instance.saveDshUrlCache(cache);
+    } catch (e) {
+      LogBus.instance.debug('DSH', '写入 dsh-web 地址缓存失败: $e');
+    }
   }
 
   /// 若已有端口匹配的隧道，直接映射为本机地址（无需新建）。
